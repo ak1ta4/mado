@@ -211,6 +211,7 @@ struct ShellApp {
     last_mouse: Option<MouseBatteryInfo>,
     last_keyboard: Option<KeyboardBatteryInfo>,
     bar_tray_pins: Vec<String>,
+    launcher_usage: HashMap<String, u32>,
     file_icon_cache: Arc<Mutex<HashMap<String, Option<String>>>>,
     last_pushed_state_json: String,
     soundswitch_hotkey_registered: bool,
@@ -341,6 +342,7 @@ impl ShellApp {
         let initial_mouse = read_razer_mouse_battery();
         let initial_keyboard = read_keyboard_battery();
         let bar_tray_pins = load_bar_tray_pins();
+        let launcher_usage = load_launcher_usage();
         let tray_capture = TrayCaptureGuard::start(hwnd, WM_APP_TRAY_UPDATE);
 
         let app = Self {
@@ -364,6 +366,7 @@ impl ShellApp {
             last_mouse: initial_mouse,
             last_keyboard: initial_keyboard,
             bar_tray_pins,
+            launcher_usage,
             file_icon_cache: Arc::new(Mutex::new(HashMap::new())),
             last_pushed_state_json: String::new(),
             soundswitch_hotkey_registered,
@@ -808,6 +811,23 @@ impl ShellApp {
                 self.resolve_js(env.id, &Value::Array(out));
             }
             "launcher-open" => {
+                let item_type = env
+                    .payload
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .unwrap_or("app");
+                let item_id = env
+                    .payload
+                    .get("id")
+                    .or_else(|| env.payload.get("path"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                if !item_id.is_empty() {
+                    let key = format!("{item_type}:{item_id}");
+                    *self.launcher_usage.entry(key).or_insert(0) += 1;
+                    save_launcher_usage(&self.launcher_usage);
+                }
+
                 if let Some(target) = env
                     .payload
                     .get("target")
@@ -1289,7 +1309,7 @@ impl ShellApp {
                 apps.push(item);
             }
         }
-        json!({ "apps": apps, "games": games, "usage": {} })
+        json!({ "apps": apps, "games": games, "usage": self.launcher_usage })
     }
 
     fn cycle_soundswitch(&self) {
@@ -1896,6 +1916,39 @@ fn save_bar_tray_pins(pins: &[String]) {
             let _ = fs::create_dir_all(parent);
         }
         if let Ok(json) = serde_json::to_string_pretty(pins) {
+            let _ = fs::write(path, json);
+        }
+    }
+}
+
+fn launcher_usage_path() -> Option<PathBuf> {
+    Some(dirs::config_dir()?.join("akita-shell").join("launcher-usage.json"))
+}
+
+fn load_launcher_usage() -> HashMap<String, u32> {
+    if let Some(path) = launcher_usage_path()
+        && let Ok(text) = fs::read_to_string(&path)
+        && let Ok(map) = serde_json::from_str::<HashMap<String, u32>>(&text)
+    {
+        return map;
+    }
+    if let Some(cfg_dir) = dirs::config_dir() {
+        let legacy = cfg_dir.join("akita-notch").join("launcher-usage.json");
+        if let Ok(text) = fs::read_to_string(legacy)
+            && let Ok(map) = serde_json::from_str::<HashMap<String, u32>>(&text)
+        {
+            return map;
+        }
+    }
+    HashMap::new()
+}
+
+fn save_launcher_usage(usage: &HashMap<String, u32>) {
+    if let Some(path) = launcher_usage_path() {
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Ok(json) = serde_json::to_string_pretty(usage) {
             let _ = fs::write(path, json);
         }
     }

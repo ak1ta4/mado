@@ -1327,8 +1327,8 @@ function lsCandidates(q) {
   const terms = lsNorm(q).split(/\s+/).filter(Boolean);
   const use = LS.idx.usage || {};
   const pool = [
-    ...(LS.idx.games || []).map((g) => ({ type: 'game', id: g.id, name: g.name, icon: g.icon, sub: 'Juego · Steam' })),
-    ...(LS.idx.apps || []).map((a) => ({ type: 'app', id: a.id, name: a.name, icon: a.icon, sub: a.id.includes('!') ? 'App · Microsoft Store' : 'App' })),
+    ...(LS.idx.games || []).map((g) => ({ type: 'game', id: g.id, name: g.name, icon: g.icon, path: g.path, sub: 'Juego · Steam' })),
+    ...(LS.idx.apps || []).map((a) => ({ type: 'app', id: a.id, name: a.name, icon: a.icon, path: a.path, sub: a.id.includes('!') ? 'App · Microsoft Store' : 'App' })),
   ];
   if (!terms.length) { // sin texto: lo que más usas
     return pool.filter((it) => use[lsKey(it)]).sort((a, b) => use[lsKey(b)] - use[lsKey(a)]).slice(0, 8);
@@ -1370,8 +1370,9 @@ function renderLS() {
   lsList.innerHTML = LS.items.map((it, i) => {
     const group = it.type === 'file' ? 'Archivos y carpetas' : (qt ? 'Apps y juegos' : 'Lo que más usas');
     const head = group !== lastGroup ? `<div class="ls-group">${group}</div>` : ''; lastGroup = group;
+    const iconPath = it.path && !String(it.path).startsWith('steam://') ? it.path : '';
     const img = it.icon ? `<img src="${esc(it.icon)}" alt="">`
-      : it.type === 'file' ? `<img data-ficon="${esc(it.path)}" alt="" hidden><i class="ls-gly">${icon(it.dir ? 'folder' : 'file')}</i>`
+      : iconPath ? `<img data-ficon="${esc(iconPath)}" alt="" hidden><i class="ls-gly">${icon(it.type === 'file' ? (it.dir ? 'folder' : 'file') : (it.type === 'game' ? 'game' : 'grid'))}</i>`
       : `<i class="ls-gly">${icon(it.type === 'game' ? 'game' : 'grid')}</i>`;
     return `${head}<button class="ls-item${i === LS.sel ? ' sel' : ''}" data-i="${i}">${img}<span class="ls-txt"><span class="ls-name">${lsHighlight(it.name, q)}</span><span class="ls-sub">${esc(it.sub)}</span></span><span class="ls-kbd">Enter</span></button>`;
   }).join('');
