@@ -1354,8 +1354,8 @@ document.addEventListener('click', async (e) => {
 // ============ Inicio ============
 (async () => {
   S.cfg = await notch.config();
-  $('label').textContent = S.cfg.label || '窓';
-  $('barLabelTxt').textContent = S.cfg.label || '窓';
+  $('label').textContent = 'Mado';
+  if ($('barLabelTxt')) $('barLabelTxt').textContent = '';
   // Borde para OLED: rim (true/false) y rimStrength (0 = invisible, 1 = normal, 2 = más marcado).
   if (S.cfg.rim === false) $('shell').classList.add('no-rim');
   $('shell').style.setProperty('--rim-k', String(S.cfg.rimStrength ?? 1));

@@ -162,7 +162,7 @@ pub struct AkitaConfig {
 impl Default for AkitaConfig {
     fn default() -> Self {
         Self {
-            label: "秋田".to_owned(),
+            label: "Mado".to_owned(),
             clock_24h: true,
             app_bar: true,
             app_bar_height: 40,
@@ -244,7 +244,7 @@ mod tests {
     #[test]
     fn default_config_values_match_spec() {
         let cfg = AkitaConfig::default();
-        assert_eq!(cfg.label, "秋田");
+        assert_eq!(cfg.label, "Mado");
         assert!(cfg.clock_24h);
         assert!(cfg.app_bar);
         assert_eq!(cfg.app_bar_height, 40);

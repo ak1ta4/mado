@@ -2,7 +2,7 @@
 # Ubicación real en Windows: %APPDATA%\mado\config.toml
 # Se crea automáticamente al arrancar. Puedes abrirlo y recargarlo en caliente desde el icono de Mado en la bandeja.
 
-label = "秋田"
+label = "Mado"
 clock_24h = true
 app_bar = true
 app_bar_height = 40
