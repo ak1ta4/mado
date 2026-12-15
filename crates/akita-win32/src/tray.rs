@@ -3,11 +3,13 @@
 use std::mem::size_of;
 
 use windows::Win32::Foundation::HWND;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
     Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{IDI_APPLICATION, LoadIconW};
+use windows::core::PCWSTR;
 
 use crate::error::Win32Error;
 
@@ -32,9 +34,17 @@ impl TrayIcon {
         callback_message: u32,
         tooltip: &str,
     ) -> Result<Self, Win32Error> {
-        // SAFETY: `LoadIconW` with `None` and `IDI_APPLICATION` loads the standard app icon.
-        let hicon = unsafe { LoadIconW(None, IDI_APPLICATION) }
-            .map_err(|e| Win32Error::api("LoadIconW", e))?;
+        // SAFETY: Loads the embedded executable icon (resource ID 1 from `winresource`),
+        // falling back to `IDI_APPLICATION` if no custom icon resource is present.
+        let hicon = unsafe {
+            GetModuleHandleW(None)
+                .ok()
+                .and_then(|hinst| {
+                    LoadIconW(hinst, PCWSTR(std::ptr::without_provenance(1))).ok()
+                })
+                .or_else(|| LoadIconW(None, IDI_APPLICATION).ok())
+        }
+        .ok_or_else(|| Win32Error::Message("LoadIconW failed".to_owned()))?;
 
         let mut nid = NOTIFYICONDATAW {
             cbSize: size_of::<NOTIFYICONDATAW>() as u32,

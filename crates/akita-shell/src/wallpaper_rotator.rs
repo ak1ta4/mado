@@ -1,7 +1,9 @@
 //! Wallpaper rotation helper using Win32 `SystemParametersInfoW`.
 
 use std::fs;
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use windows::Win32::UI::WindowsAndMessaging::{
     SPI_GETDESKWALLPAPER, SPI_SETDESKWALLPAPER, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE,
@@ -109,4 +111,32 @@ pub fn rotate_next(folder: &str, recursive: bool) -> Result<String, String> {
         .unwrap_or("Wallpaper")
         .to_owned();
     Ok(display)
+}
+
+/// Opens a native Windows folder picker dialog and returns the selected directory path.
+pub fn pick_wallpaper_folder(initial: &str) -> Option<String> {
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let escaped = initial.replace('\'', "''");
+    let script = format!(
+        "Add-Type -AssemblyName System.Windows.Forms; \
+         $d = New-Object System.Windows.Forms.FolderBrowserDialog; \
+         $d.Description = 'Selecciona la carpeta de fondos de pantalla para Akita Shell'; \
+         if (Test-Path '{escaped}') {{ $d.SelectedPath = '{escaped}' }}; \
+         $top = New-Object System.Windows.Forms.Form; $top.TopMost = $true; \
+         if ($d.ShowDialog($top) -eq 'OK') {{ Write-Output $d.SelectedPath }}"
+    );
+    let out = Command::new("powershell.exe")
+        .args(["-NoProfile", "-STA", "-Command", &script])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let picked = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    if picked.is_empty() {
+        None
+    } else {
+        Some(picked)
+    }
 }

@@ -77,6 +77,8 @@
     openHome: () => invoke('open-home'),
     openFolder: (i) => invoke('open-folder', i),
     openUri: (u) => invoke('open-uri', u),
+    wallpaperNext: () => invoke('wallpaper-next'),
+    wallpaperPick: () => invoke('wallpaper-pick'),
     launch: (w) => invoke('launch', w),
     power: (a) => invoke('power', a),
     powerPlans: () => invoke('power-plans'),

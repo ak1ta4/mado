@@ -180,6 +180,7 @@ enum BgMessage {
     },
     NativeEmit(Value),
     AudioRefreshed(AudioState),
+    WallpaperFolderUpdated(String),
 }
 
 struct ShellApp {
@@ -609,6 +610,18 @@ impl ShellApp {
                     self.last_audio = audio;
                     push_state = true;
                 }
+                BgMessage::WallpaperFolderUpdated(folder) => {
+                    self.config.wallpaper.folder.clone_from(&folder);
+                    let _ = self.config.save();
+                    self.emit_js(
+                        "native",
+                        &json!({
+                            "type": "audio-toast",
+                            "title": "Carpeta de fondos",
+                            "device": folder
+                        }),
+                    );
+                }
             }
         }
         if push_state && !self.is_fullscreen {
@@ -827,6 +840,23 @@ impl ShellApp {
                 if let Some(u) = env.payload.as_str() {
                     launch_shell_target(u);
                 }
+                self.resolve_js(env.id, &Value::Bool(true));
+            }
+            "wallpaper-next" => {
+                self.rotate_wallpaper();
+                self.resolve_js(env.id, &Value::Bool(true));
+            }
+            "wallpaper-pick" => {
+                let initial = self.config.wallpaper.folder.clone();
+                let tx = self.bg_tx.clone();
+                let hwnd_raw = self.hwnd.0 as usize;
+                std::thread::spawn(move || {
+                    if let Some(picked) = wallpaper_rotator::pick_wallpaper_folder(&initial)
+                        && tx.send(BgMessage::WallpaperFolderUpdated(picked)).is_ok()
+                    {
+                        post_bg_wakeup(hwnd_raw);
+                    }
+                });
                 self.resolve_js(env.id, &Value::Bool(true));
             }
             "launch" => {

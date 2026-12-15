@@ -1261,6 +1261,8 @@ document.addEventListener('click', async (e) => {
   if (d.uri) { notch.openUri(d.uri); setOpen(false); }
   if (d.launch) { notch.launch(d.launch); setOpen(false); }
   if (d.folder !== undefined) { notch.openFolder(+d.folder); setOpen(false); }
+  if (d.wallpaper === 'next') { notch.wallpaperNext(); setOpen(false); }
+  if (d.wallpaper === 'pick') { notch.wallpaperPick(); setOpen(false); }
   if (d.plan) renderPlans(await notch.setPowerPlan(d.plan));
   if (d.hkl) switchLayout(S.layouts.find((l) => l.hkl === d.hkl));
   if (d.todoToggle) applyTodos(await notch.todoToggle(d.todoToggle));
