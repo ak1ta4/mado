@@ -286,7 +286,7 @@ input[type=range].muted::-webkit-slider-runnable-track { background: linear-grad
 .stats { display: grid; grid-template-columns: 170px 1fr 1fr; grid-auto-rows: auto; gap: 10px; }
 .st-cpu { display: flex; flex-direction: column; justify-content: space-between; min-height: 150px; }
 .st-big { font-family: var(--font-display); font-size: 40px; font-weight: 650; line-height: 1; }
-.st-big small { font-size: 16px; color: var(--sub); margin-left: 2px; }
+.st-big small { font-size: 20px; color: var(--text-2); margin-left: 3px; }
 .st-name { font-size: 11px; color: var(--sub); margin-top: 4px; }
 .cores { display: flex; align-items: flex-end; gap: 2px; height: 46px; margin-top: 10px; }
 .cores span { flex: 1; background: var(--text-2); border-radius: 2px; min-height: 3px; opacity: .85; }

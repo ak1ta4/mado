@@ -4,7 +4,10 @@
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::time::Duration;
+use std::os::windows::process::CommandExt as _;
+use std::process::Command;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -101,8 +104,73 @@ fn http_json(base_url: &str, method: &str, path: &str, body: Option<&str>) -> Op
     serde_json::from_slice(&body_bytes).ok()
 }
 
+fn query_nvidia_gpu_stats() -> Option<Value> {
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    static CACHE: OnceLock<Mutex<Option<(Instant, Value)>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(None));
+
+    if let Ok(guard) = cache.lock()
+        && let Some((ts, val)) = guard.as_ref()
+        && ts.elapsed() < Duration::from_millis(1200)
+    {
+        return Some(val.clone());
+    }
+
+    let out = Command::new("nvidia-smi")
+        .args([
+            "--query-gpu=name,utilization.gpu,temperature.gpu,memory.used,memory.total",
+            "--format=csv,noheader,nounits",
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+
+    let text = String::from_utf8_lossy(&out.stdout);
+    let line = text.lines().next()?.trim();
+    let parts: Vec<&str> = line.split(',').map(str::trim).collect();
+    if parts.len() < 5 {
+        return None;
+    }
+
+    let raw_name = parts[0];
+    let short_name = raw_name
+        .strip_prefix("NVIDIA GeForce ")
+        .or_else(|| raw_name.strip_prefix("NVIDIA "))
+        .unwrap_or(raw_name);
+    let util = parts[1].parse::<f64>().ok()?.round();
+    let temp = parts[2].parse::<f64>().ok().map(f64::round);
+    let vram_used_gb = parts[3].parse::<f64>().ok()? / 1024.0;
+    let vram_total_gb = parts[4].parse::<f64>().ok()? / 1024.0;
+
+    let val = json!({
+        "name": short_name,
+        "util": util,
+        "temp": temp,
+        "vramUsed": vram_used_gb,
+        "vramTotal": vram_total_gb
+    });
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some((Instant::now(), val.clone()));
+    }
+    Some(val)
+}
+
 pub fn get_stats(base_url: &str) -> Value {
-    http_json(base_url, "GET", "/api/stats", None).unwrap_or(Value::Null)
+    let mut val = http_json(base_url, "GET", "/api/stats", None).unwrap_or(Value::Null);
+    if let Some(obj) = val.as_object_mut() {
+        let gpu_missing = obj
+            .get("gpu")
+            .and_then(Value::as_object)
+            .and_then(|g| g.get("util"))
+            .is_none_or(Value::is_null);
+        if gpu_missing && let Some(gpu) = query_nvidia_gpu_stats() {
+            obj.insert("gpu".to_owned(), gpu);
+        }
+    }
+    val
 }
 
 pub fn get_todos(base_url: &str) -> Value {

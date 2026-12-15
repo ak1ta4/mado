@@ -774,10 +774,15 @@ async function loadStats() {
     const existingDisks = host.querySelectorAll('[data-disk-bar]');
     const disks = (s.disks || []).slice(0, 3);
 
+    const cpuPct = Math.round(Number(s.cpu) || 0);
+    const gpuUtil = g.util != null && !Number.isNaN(Number(g.util)) ? Math.round(Number(g.util)) : null;
+
     // Actualiza en sitio para que las barras animen con fluidez sin parpadeo
     if (host.dataset.built === '1' && existingCores.length === coresArr.length && existingDisks.length === disks.length && !!host.querySelector('[data-vram-bar]') === hasGpuVram) {
       const cpuBig = host.querySelector('.st-big');
-      if (cpuBig) cpuBig.innerHTML = `${Math.round(s.cpu)}<small>%</small>`;
+      if (cpuBig) cpuBig.innerHTML = `${cpuPct}<small>%</small>`;
+      const cpuName = host.querySelector('.st-name');
+      if (cpuName) cpuName.textContent = `CPU · ${cpuPct}% · ${s.threads || ''} hilos`;
       coresArr.forEach((c, i) => { existingCores[i].style.height = `${Math.max(6, c)}%`; });
 
       const setMeter = (sel, pct, val, sub) => {
@@ -786,7 +791,7 @@ async function loadStats() {
         const vEl = m.querySelector('.m-val'); if (vEl) vEl.textContent = val;
         const sEl = m.querySelector('.m-sub'); if (sEl && sub !== undefined) sEl.textContent = sub;
       };
-      setMeter('[data-gpu-bar]', g.util || 0, `${g.util ?? '—'}%`, `${g.name || ''}${g.temp != null ? ` · ${g.temp} °C` : ''}`);
+      setMeter('[data-gpu-bar]', gpuUtil ?? 0, `${gpuUtil ?? '—'}%`, `${g.name || ''}${g.temp != null ? ` · ${Math.round(g.temp)} °C` : ''}`);
       if (hasGpuVram) setMeter('[data-vram-bar]', (g.vramUsed / g.vramTotal) * 100, `${gb(g.vramUsed)} / ${gb(g.vramTotal)}`);
       setMeter('[data-ram-bar]', (s.memUsed / s.memTotal) * 100, `${gb(s.memUsed)} / ${gb(s.memTotal)}`);
       disks.forEach((d, i) => setMeter(`[data-disk-bar="${i}"]`, (d.used / d.total) * 100, `${Math.round(d.used)} / ${Math.round(d.total)} GB`));
@@ -804,9 +809,9 @@ async function loadStats() {
     const cores = coresArr.map((c) => `<span style="height:${Math.max(6, c)}%"></span>`).join('');
     host.dataset.built = '1';
     host.innerHTML = `
-      <div class="card st-cpu"><div class="st-big">${Math.round(s.cpu)}<small>%</small></div><div class="st-name">CPU · ${esc(s.threads)} hilos</div><div class="cores">${cores}</div></div>
+      <div class="card st-cpu"><div class="st-big">${cpuPct}<small>%</small></div><div class="st-name">CPU · ${cpuPct}% · ${esc(s.threads)} hilos</div><div class="cores">${cores}</div></div>
       <div class="card st-col">
-        <div data-gpu-bar>${meter('GPU', g.util || 0, `${g.util ?? '—'}%`, `${esc(g.name || '')}${g.temp != null ? ` · ${g.temp} °C` : ''}`)}</div>
+        <div data-gpu-bar>${meter('GPU', gpuUtil ?? 0, `${gpuUtil ?? '—'}%`, `${esc(g.name || '')}${g.temp != null ? ` · ${Math.round(g.temp)} °C` : ''}`)}</div>
         ${hasGpuVram ? `<div data-vram-bar>${meter('VRAM', (g.vramUsed / g.vramTotal) * 100, `${gb(g.vramUsed)} / ${gb(g.vramTotal)}`)}</div>` : ''}
         <div data-ram-bar>${meter('RAM', (s.memUsed / s.memTotal) * 100, `${gb(s.memUsed)} / ${gb(s.memTotal)}`)}</div>
       </div>
