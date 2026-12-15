@@ -4,6 +4,10 @@ edition.workspace = true
 version.workspace = true
 license.workspace = true
 
+[[bin]]
+name = "mado"
+path = "src/main.rs"
+
 [lints]
 workspace = true
 

@@ -193,6 +193,13 @@ impl UserConfig {
         },
         WindowMatchConfig {
           window_process: Some(MatchType::Equals {
+            // Mado shell overlay window.
+            equals: "mado".to_string(),
+          }),
+          ..WindowMatchConfig::default()
+        },
+        WindowMatchConfig {
+          window_process: Some(MatchType::Equals {
             // W11 lock screen.
             equals: "LockApp".to_string(),
           }),

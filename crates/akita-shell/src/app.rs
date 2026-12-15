@@ -1427,7 +1427,7 @@ impl ShellApp {
                     "native",
                     &json!({
                         "type": "audio-toast",
-                        "title": "Akita Shell",
+                        "title": "Mado",
                         "device": "Configuración recargada"
                     }),
                 );
@@ -1475,7 +1475,7 @@ impl ShellApp {
                 menu,
                 MF_STRING,
                 TRAY_CMD_RESTART as usize,
-                w!("Reiniciar Akita Shell"),
+                w!("Reiniciar Mado"),
             );
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             let _ = AppendMenuW(menu, MF_STRING, TRAY_CMD_EXIT as usize, w!("Salir"));
@@ -1553,7 +1553,7 @@ pub fn run(config: AkitaConfig) -> Result<(), String> {
         CreateWindowExW(
             ex_style,
             class_name,
-            w!("Akita Shell"),
+            w!("Mado"),
             style,
             monitor_rect.0,
             monitor_rect.1,
@@ -1841,7 +1841,11 @@ fn read_foreground_window_and_lang() -> (String, String, String) {
         let len = GetWindowTextW(fg, &mut buf);
         let title = if len > 0 {
             let t = String::from_utf16_lossy(&buf[..len as usize]);
-            if t == "Akita Shell" { String::new() } else { t }
+            if t == "Mado" || t == "Akita Shell" {
+                String::new()
+            } else {
+                t
+            }
         } else {
             String::new()
         };
@@ -1886,7 +1890,7 @@ fn read_foreground_window_and_lang() -> (String, String, String) {
 }
 
 fn pins_file_path() -> Option<PathBuf> {
-    Some(dirs::config_dir()?.join("akita-shell").join("pins.json"))
+    Some(dirs::config_dir()?.join("mado").join("pins.json"))
 }
 
 fn load_bar_tray_pins() -> Vec<String> {
@@ -1895,6 +1899,14 @@ fn load_bar_tray_pins() -> Vec<String> {
         && let Ok(pins) = serde_json::from_str::<Vec<String>>(&text)
     {
         return pins;
+    }
+    if let Some(cfg_dir) = dirs::config_dir() {
+        let legacy_shell = cfg_dir.join("akita-shell").join("pins.json");
+        if let Ok(text) = fs::read_to_string(legacy_shell)
+            && let Ok(pins) = serde_json::from_str::<Vec<String>>(&text)
+        {
+            return pins;
+        }
     }
     // Seed from existing akita-notch config.json on first run (read-only).
     if let Some(home) = dirs::home_dir() {
@@ -1929,7 +1941,7 @@ fn save_bar_tray_pins(pins: &[String]) {
 }
 
 fn launcher_usage_path() -> Option<PathBuf> {
-    Some(dirs::config_dir()?.join("akita-shell").join("launcher-usage.json"))
+    Some(dirs::config_dir()?.join("mado").join("launcher-usage.json"))
 }
 
 fn load_launcher_usage() -> HashMap<String, u32> {
@@ -1940,11 +1952,13 @@ fn load_launcher_usage() -> HashMap<String, u32> {
         return map;
     }
     if let Some(cfg_dir) = dirs::config_dir() {
-        let legacy = cfg_dir.join("akita-notch").join("launcher-usage.json");
-        if let Ok(text) = fs::read_to_string(legacy)
-            && let Ok(map) = serde_json::from_str::<HashMap<String, u32>>(&text)
-        {
-            return map;
+        for legacy_dir in ["akita-shell", "akita-notch"] {
+            let legacy = cfg_dir.join(legacy_dir).join("launcher-usage.json");
+            if let Ok(text) = fs::read_to_string(legacy)
+                && let Ok(map) = serde_json::from_str::<HashMap<String, u32>>(&text)
+            {
+                return map;
+            }
         }
     }
     HashMap::new()

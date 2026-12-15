@@ -22,9 +22,9 @@ pub struct TrayIcon {
 }
 
 impl TrayIcon {
-    /// Creates and registers a system tray icon with tooltip `"Akita Shell"`.
+    /// Creates and registers a system tray icon with tooltip `"Mado"`.
     pub fn new_default(hwnd: HWND, callback_message: u32) -> Result<Self, Win32Error> {
-        Self::new(hwnd, 1, callback_message, "Akita Shell")
+        Self::new(hwnd, 1, callback_message, "Mado")
     }
 
     /// Creates and registers a system tray icon for `hwnd`.

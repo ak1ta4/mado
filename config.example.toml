@@ -1,6 +1,6 @@
-# Akita Shell — Ejemplo de configuración
-# Ubicación real en Windows: %APPDATA%\akita-shell\config.toml
-# Se crea automáticamente al arrancar si no existe. Edita los atajos o rutas y reinicia akita-shell.
+# Mado (窓) — Ejemplo de configuración
+# Ubicación real en Windows: %APPDATA%\mado\config.toml
+# Se crea automáticamente al arrancar. Puedes abrirlo y recargarlo en caliente desde el icono de Mado en la bandeja.
 
 label = "秋田"
 clock_24h = true
@@ -18,7 +18,7 @@ ask_ai = "Alt+Q"
 soundswitch = "Ctrl+Alt+Z"
 # Rotar al siguiente fondo de pantalla de [wallpaper].folder
 next_wallpaper = "Ctrl+Alt+W"
-# Ciclar tema visual (próximamente temas adicionales)
+# Ciclar tema visual
 theme_cycle = "Ctrl+Alt+T"
 
 [wallpaper]

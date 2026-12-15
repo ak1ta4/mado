@@ -38,7 +38,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
 
     if args.iter().any(|a| a == "--version") {
-        println!("akita-shell {}", env!("CARGO_PKG_VERSION"));
+        println!("mado {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
     }
 
@@ -70,7 +70,7 @@ fn main() -> ExitCode {
 
 fn init_logging() {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
-    let log_path = std::env::temp_dir().join("akita-shell.log");
+    let log_path = std::env::temp_dir().join("mado.log");
 
     if let Ok(file) = OpenOptions::new().create(true).append(true).open(&log_path) {
         let _ = tracing_subscriber::fmt()

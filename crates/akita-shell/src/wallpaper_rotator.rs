@@ -120,7 +120,7 @@ pub fn pick_wallpaper_folder(initial: &str) -> Option<String> {
     let script = format!(
         "Add-Type -AssemblyName System.Windows.Forms; \
          $d = New-Object System.Windows.Forms.FolderBrowserDialog; \
-         $d.Description = 'Selecciona la carpeta de fondos de pantalla para Akita Shell'; \
+         $d.Description = 'Selecciona la carpeta de fondos de pantalla para Mado'; \
          if (Test-Path '{escaped}') {{ $d.SelectedPath = '{escaped}' }}; \
          $top = New-Object System.Windows.Forms.Form; $top.TopMost = $true; \
          if ($d.ShowDialog($top) -eq 'OK') {{ Write-Output $d.SelectedPath }}"

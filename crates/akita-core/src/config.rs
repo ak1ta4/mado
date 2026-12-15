@@ -178,17 +178,27 @@ impl Default for AkitaConfig {
 }
 
 impl AkitaConfig {
-    /// Returns the default config file path: `%APPDATA%\akita-shell\config.toml`.
+    /// Returns the default config file path: `%APPDATA%\mado\config.toml`.
     pub fn default_path() -> Result<PathBuf, ConfigError> {
         let base = dirs::config_dir().ok_or(ConfigError::NoConfigDir)?;
-        Ok(base.join("akita-shell").join("config.toml"))
+        Ok(base.join("mado").join("config.toml"))
     }
 
-    /// Loads configuration from the default path, or creates and returns the default
-    /// configuration if the file does not exist yet. Ensures newly added fields
-    /// (such as `[wallpaper]` or new hotkeys) are written back without clobbering user edits.
+    /// Loads configuration from the default path, migrating from legacy `akita-shell\config.toml`
+    /// if present, or creating and returning the default configuration if neither exists.
     pub fn load_or_default() -> Result<Self, ConfigError> {
         let path = Self::default_path()?;
+        if !path.exists()
+            && let Some(base) = dirs::config_dir()
+        {
+            let legacy = base.join("akita-shell").join("config.toml");
+            if legacy.exists() {
+                if let Some(parent) = path.parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
+                let _ = fs::copy(&legacy, &path);
+            }
+        }
         if path.exists() {
             let raw = fs::read_to_string(&path)?;
             let cfg: Self = toml::from_str(&raw)?;
