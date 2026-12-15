@@ -35,9 +35,9 @@ i[data-icon] svg { width: 100%; height: 100%; }
   background: var(--island);
   border-radius: 0 0 18px 18px;
   transition:
-    width .55s var(--spring), height .55s var(--spring),
-    border-radius .45s var(--smooth), transform .35s var(--spring),
-    box-shadow .4s var(--smooth);
+    width .26s var(--smooth), height .26s var(--smooth),
+    border-radius .24s var(--smooth), transform .22s var(--smooth);
+  will-change: width, height;
   box-shadow: 0 0 0 rgba(0,0,0,0);
 }
 .island.hover:not(.open) { transform: translateX(-50%) scale(1.045); }
@@ -58,9 +58,10 @@ i[data-icon] svg { width: 100%; height: 100%; }
   height: 34px; width: max-content;
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding: 0 14px;
-  transition: opacity .25s var(--smooth), filter .3s var(--smooth), transform .4s var(--spring);
+  transition: opacity .15s var(--smooth), transform .22s var(--smooth);
+  will-change: opacity, transform;
 }
-.island.open .compact { opacity: 0; filter: blur(6px); transform: translateX(-50%) scale(.9); pointer-events: none; }
+.island.open .compact { opacity: 0; transform: translateX(-50%) scale(.94); pointer-events: none; }
 .c-left, .c-right { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .c-left:empty, .c-right.empty { display: none; }
 .c-clock { display: flex; align-items: baseline; gap: 7px; white-space: nowrap; margin: 0 auto; }
@@ -89,11 +90,12 @@ i[data-icon] svg { width: 100%; height: 100%; }
 .expanded {
   position: absolute; top: 0; left: 0; width: 700px;
   padding: 12px 18px 18px;
-  opacity: 0; filter: blur(8px); transform: scale(.96) translateY(-6px); transform-origin: 50% 0;
+  opacity: 0; transform: scale(.98) translateY(-4px); transform-origin: 50% 0;
   pointer-events: none;
-  transition: opacity .2s var(--smooth), filter .25s var(--smooth), transform .45s var(--spring);
+  will-change: opacity, transform;
+  transition: opacity .16s var(--smooth), transform .22s var(--smooth);
 }
-.island.open .expanded { opacity: 1; filter: none; transform: none; pointer-events: auto; transition-delay: .08s; }
+.island.open .expanded { opacity: 1; transform: none; pointer-events: auto; transition-delay: .02s; }
 
 .x-head { display: flex; align-items: center; gap: 10px; height: 30px; margin-bottom: 12px; }
 .chip { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border-radius: 13px; background: var(--card-2); font-weight: 600; font-size: 12px; transition: background .15s; }
