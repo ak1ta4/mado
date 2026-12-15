@@ -8,6 +8,7 @@ use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSession, GlobalSystemMediaTransportControlsSessionManager,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus,
 };
+use windows::Storage::Streams::DataReader;
 use windows::Win32::Foundation::{BOOL, CloseHandle, HWND, LPARAM, RPC_E_CHANGED_MODE};
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::Threading::{
@@ -252,6 +253,13 @@ impl GsmtcClient {
             .is_some_and(|m| m.source_app.eq_ignore_ascii_case("Spotify"))
             || fb.spotify_paused
     }
+
+    /// Reads the raw thumbnail image bytes `(content_type, bytes)` from the active GSMTC session,
+    /// if the media player provides one.
+    pub fn query_thumbnail(&self) -> Option<(String, Vec<u8>)> {
+        let ignore_apps = self.ignore_apps.clone();
+        run_on_mta(move || Ok(query_thumbnail_inner(&ignore_apps))).ok().flatten()
+    }
 }
 
 fn send_media_key(vk: u8) {
@@ -366,6 +374,33 @@ fn query_gsmtc_states(ignore_apps: &[String]) -> Result<Vec<MediaState>, Win32Er
         }
     }
     Ok(out)
+}
+
+fn query_thumbnail_inner(ignore_apps: &[String]) -> Option<(String, Vec<u8>)> {
+    let session = active_session(ignore_apps).ok()??;
+    let props = session.TryGetMediaPropertiesAsync().ok()?.get().ok()?;
+    let thumb_ref = props.Thumbnail().ok()?;
+    let stream = thumb_ref.OpenReadAsync().ok()?.get().ok()?;
+    let size = usize::try_from(stream.Size().ok()?).ok()?;
+    if size == 0 || size > 4 * 1024 * 1024 {
+        return None;
+    }
+    let content_type = stream
+        .ContentType()
+        .map_or_else(|_| "image/jpeg".to_owned(), |s| s.to_string_lossy());
+    let reader = DataReader::CreateDataReader(&stream).ok()?;
+    let loaded = reader.LoadAsync(u32::try_from(size).ok()?).ok()?.get().ok()? as usize;
+    if loaded == 0 {
+        return None;
+    }
+    let mut bytes = vec![0u8; loaded];
+    reader.ReadBytes(&mut bytes).ok()?;
+    let mime = if content_type.starts_with("image/") {
+        content_type
+    } else {
+        "image/jpeg".to_owned()
+    };
+    Some((mime, bytes))
 }
 
 fn is_browser_source(source_app: &str) -> bool {

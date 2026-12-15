@@ -213,6 +213,8 @@ struct ShellApp {
     bar_tray_pins: Vec<String>,
     launcher_usage: HashMap<String, u32>,
     file_icon_cache: Arc<Mutex<HashMap<String, Option<String>>>>,
+    last_thumb_key: String,
+    media_thumb_cache: Arc<Mutex<HashMap<String, Option<String>>>>,
     last_pushed_state_json: String,
     soundswitch_hotkey_registered: bool,
     prev_soundswitch_combo: bool,
@@ -368,6 +370,8 @@ impl ShellApp {
             bar_tray_pins,
             launcher_usage,
             file_icon_cache: Arc::new(Mutex::new(HashMap::new())),
+            last_thumb_key: String::new(),
+            media_thumb_cache: Arc::new(Mutex::new(HashMap::new())),
             last_pushed_state_json: String::new(),
             soundswitch_hotkey_registered,
             prev_soundswitch_combo: false,
@@ -574,6 +578,53 @@ impl ShellApp {
         }
     }
 
+    fn maybe_fetch_media_thumb(&mut self) {
+        if self.last_media.title.is_empty() {
+            return;
+        }
+        let key = format!("{}|{}", self.last_media.artist, self.last_media.title);
+        if key == self.last_thumb_key {
+            return;
+        }
+        self.last_thumb_key.clone_from(&key);
+
+        if let Ok(guard) = self.media_thumb_cache.lock()
+            && let Some(cached) = guard.get(&key)
+        {
+            if let Some(data_url) = cached {
+                self.emit_js(
+                    "native",
+                    &json!({ "type": "thumb", "key": key, "data": data_url }),
+                );
+            }
+            return;
+        }
+
+        let artist = self.last_media.artist.clone();
+        let title = self.last_media.title.clone();
+        let gsmtc = self.gsmtc.clone();
+        let cache = Arc::clone(&self.media_thumb_cache);
+        let tx = self.bg_tx.clone();
+
+        std::thread::spawn(move || {
+            let data_url = gsmtc
+                .query_thumbnail()
+                .map(|(mime, bytes)| format!("data:{mime};base64,{}", encode_base64_bytes(&bytes)))
+                .or_else(|| fetch_itunes_artwork(&artist, &title));
+
+            if let Ok(mut guard) = cache.lock() {
+                guard.insert(key.clone(), data_url.clone());
+            }
+            if let Some(data) = data_url {
+                let _ = tx.send(BgMessage::NativeEmit(json!({
+                    "type": "thumb",
+                    "key": key,
+                    "data": data
+                })));
+            }
+        });
+    }
+
     fn on_bg_event(&mut self) {
         let mut push_state = false;
         let mut push_extras = false;
@@ -598,6 +649,7 @@ impl ShellApp {
                     self.last_win_title = win_title;
                     self.last_win_exe = win_exe;
                     self.last_lang = lang;
+                    self.maybe_fetch_media_thumb();
                     push_state = true;
                 }
                 BgMessage::Extras {
@@ -2219,6 +2271,114 @@ fn launch_shell_target(target: &str) {
             SW_SHOWNORMAL,
         );
     }
+}
+
+fn fetch_itunes_artwork(artist: &str, title: &str) -> Option<String> {
+    use std::os::windows::process::CommandExt as _;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let raw_query = if artist.is_empty()
+        || artist.eq_ignore_ascii_case("YouTube")
+        || artist.eq_ignore_ascii_case("YouTube Music")
+        || artist.eq_ignore_ascii_case("Twitch")
+        || artist.eq_ignore_ascii_case("VLC")
+    {
+        title.to_owned()
+    } else {
+        format!("{artist} {title}")
+    };
+    let trimmed: String = raw_query.chars().take(120).collect();
+    if trimmed.trim().is_empty() {
+        return None;
+    }
+
+    let search_url = format!(
+        "https://itunes.apple.com/search?term={}&entity=song&limit=1",
+        percent_encode_query(trimmed.trim())
+    );
+    let search_out = std::process::Command::new("curl.exe")
+        .args(["-sSL", "--max-time", "5", &search_url])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    if !search_out.status.success() || search_out.stdout.is_empty() {
+        return None;
+    }
+
+    let parsed: Value = serde_json::from_slice(&search_out.stdout).ok()?;
+    let art_100 = parsed
+        .get("results")
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.first())
+        .and_then(|item| item.get("artworkUrl100"))
+        .and_then(Value::as_str)?;
+    let art_300 = art_100.replace("100x100bb", "300x300bb");
+
+    let img_out = std::process::Command::new("curl.exe")
+        .args(["-sSL", "--max-time", "5", &art_300])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    if !img_out.status.success() || img_out.stdout.len() < 64 {
+        return None;
+    }
+    let mime = if img_out.stdout.starts_with(b"\x89PNG\r\n\x1a\n") {
+        "image/png"
+    } else {
+        "image/jpeg"
+    };
+    Some(format!(
+        "data:{mime};base64,{}",
+        encode_base64_bytes(&img_out.stdout)
+    ))
+}
+
+fn percent_encode_query(input: &str) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(input.len() * 2);
+    for byte in input.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(char::from(byte));
+            }
+            b' ' => out.push('+'),
+            b => {
+                let _ = write!(out, "%{b:02X}");
+            }
+        }
+    }
+    out
+}
+
+fn encode_base64_bytes(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = u32::from(chunk[0]);
+        let b1 = if chunk.len() > 1 {
+            u32::from(chunk[1])
+        } else {
+            0
+        };
+        let b2 = if chunk.len() > 2 {
+            u32::from(chunk[2])
+        } else {
+            0
+        };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(char::from(TABLE[((n >> 18) & 63) as usize]));
+        out.push(char::from(TABLE[((n >> 12) & 63) as usize]));
+        if chunk.len() > 1 {
+            out.push(char::from(TABLE[((n >> 6) & 63) as usize]));
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(char::from(TABLE[(n & 63) as usize]));
+        } else {
+            out.push('=');
+        }
+    }
+    out
 }
 
 #[cfg(test)]
