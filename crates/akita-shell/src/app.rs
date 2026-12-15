@@ -47,13 +47,15 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GWL_EXSTYLE, GWLP_USERDATA, GetCursorPos,
-    GetForegroundWindow, GetMessageW, GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId,
-    IDC_ARROW, KillTimer, LoadCursorW, LoadIconW, MSG, PostMessageW, PostQuitMessage,
-    RegisterClassExW, SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_NOZORDER, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, TranslateMessage,
-    WM_APP, WM_DESTROY, WM_HOTKEY, WM_NCCREATE, WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
+    GWL_EXSTYLE, GWLP_USERDATA, GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowLongPtrW,
+    GetWindowTextW, GetWindowThreadProcessId, IDC_ARROW, KillTimer, LoadCursorW, LoadIconW,
+    MF_SEPARATOR, MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassExW, SW_SHOWNORMAL,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow,
+    SetTimer, SetWindowLongPtrW, SetWindowPos, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY,
+    TPM_RETURNCMD, TrackPopupMenu, TranslateMessage, WM_APP, WM_DESTROY, WM_HOTKEY, WM_NCCREATE,
+    WM_NULL, WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WS_VISIBLE,
 };
 use windows::core::{PCWSTR, PWSTR, w};
 use wry::dpi::{PhysicalPosition, PhysicalSize, Position, Size};
@@ -86,6 +88,11 @@ const HOTKEY_LAUNCHER: i32 = 1;
 const HOTKEY_SOUNDSWITCH: i32 = 2;
 const HOTKEY_ASK: i32 = 3;
 const HOTKEY_NEXT_WALLPAPER: i32 = 4;
+
+const TRAY_CMD_OPEN_CONFIG: u32 = 101;
+const TRAY_CMD_RELOAD_CONFIG: u32 = 102;
+const TRAY_CMD_RESTART: u32 = 103;
+const TRAY_CMD_EXIT: u32 = 104;
 
 const QUOTA_REFRESH_SECS: u64 = 180;
 
@@ -213,7 +220,7 @@ struct ShellApp {
     _app_bar: Option<AppBarGuard>,
     _tray: Option<TrayIcon>,
     tray_capture: TrayCaptureGuard,
-    _hotkeys: GlobalHotkeyRegistry,
+    hotkeys: GlobalHotkeyRegistry,
     gsmtc: GsmtcClient,
     local_ai: Arc<Mutex<LocalAiManager>>,
     _embedded_glazewm: Option<EmbeddedGlazeWm>,
@@ -366,7 +373,7 @@ impl ShellApp {
             _app_bar: app_bar,
             _tray: tray,
             tray_capture,
-            _hotkeys: hotkeys,
+            hotkeys,
             gsmtc,
             local_ai,
             _embedded_glazewm: embedded_glazewm,
@@ -1357,6 +1364,121 @@ impl ShellApp {
         }
     }
 
+    fn open_config_file(&self) {
+        if let Ok(path) = AkitaConfig::default_path() {
+            if !path.exists() {
+                let _ = self.config.save_to(&path);
+            }
+            launch_shell_target(&path.display().to_string());
+        }
+    }
+
+    fn reload_config(&mut self) {
+        match AkitaConfig::load_or_default() {
+            Ok(new_cfg) => {
+                self.config = new_cfg;
+                self.hotkeys.clear();
+                let _ = register_hotkey(
+                    &mut self.hotkeys,
+                    HOTKEY_LAUNCHER,
+                    &self.config.hotkeys.launcher,
+                );
+                self.soundswitch_hotkey_registered = register_hotkey(
+                    &mut self.hotkeys,
+                    HOTKEY_SOUNDSWITCH,
+                    &self.config.hotkeys.soundswitch,
+                );
+                self.ask_hotkey_registered =
+                    register_hotkey(&mut self.hotkeys, HOTKEY_ASK, &self.config.hotkeys.ask_ai);
+                let _ = register_hotkey(
+                    &mut self.hotkeys,
+                    HOTKEY_NEXT_WALLPAPER,
+                    &self.config.hotkeys.next_wallpaper,
+                );
+                info!("reloaded config.toml and re-registered hotkeys");
+                self.emit_js(
+                    "native",
+                    &json!({
+                        "type": "audio-toast",
+                        "title": "Akita Shell",
+                        "device": "Configuración recargada"
+                    }),
+                );
+            }
+            Err(err) => {
+                warn!(error = %err, "failed to reload config.toml");
+                self.emit_js(
+                    "native",
+                    &json!({
+                        "type": "audio-toast",
+                        "title": "Error de configuración",
+                        "device": err.to_string()
+                    }),
+                );
+            }
+        }
+    }
+
+    fn restart_self(&mut self) {
+        if let Ok(exe) = std::env::current_exe() {
+            let _ = std::process::Command::new(exe).spawn();
+        }
+        self.quit();
+    }
+
+    fn show_tray_menu(&mut self) {
+        // SAFETY: Standard Win32 popup menu anchored at the current cursor position.
+        let cmd = unsafe {
+            let Ok(menu) = CreatePopupMenu() else {
+                return;
+            };
+            let _ = AppendMenuW(
+                menu,
+                MF_STRING,
+                TRAY_CMD_OPEN_CONFIG as usize,
+                w!("Abrir configuración (config.toml)"),
+            );
+            let _ = AppendMenuW(
+                menu,
+                MF_STRING,
+                TRAY_CMD_RELOAD_CONFIG as usize,
+                w!("Recargar configuración"),
+            );
+            let _ = AppendMenuW(
+                menu,
+                MF_STRING,
+                TRAY_CMD_RESTART as usize,
+                w!("Reiniciar Akita Shell"),
+            );
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = AppendMenuW(menu, MF_STRING, TRAY_CMD_EXIT as usize, w!("Salir"));
+
+            let mut pt = POINT::default();
+            let _ = GetCursorPos(&raw mut pt);
+            let _ = SetForegroundWindow(self.hwnd);
+            let chosen = TrackPopupMenu(
+                menu,
+                TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD | TPM_NONOTIFY,
+                pt.x,
+                pt.y,
+                0,
+                self.hwnd,
+                None,
+            );
+            let _ = PostMessageW(self.hwnd, WM_NULL, WPARAM(0), LPARAM(0));
+            let _ = DestroyMenu(menu);
+            chosen.0 as u32
+        };
+
+        match cmd {
+            TRAY_CMD_OPEN_CONFIG => self.open_config_file(),
+            TRAY_CMD_RELOAD_CONFIG => self.reload_config(),
+            TRAY_CMD_RESTART => self.restart_self(),
+            TRAY_CMD_EXIT => self.quit(),
+            _ => {}
+        }
+    }
+
     fn quit(&mut self) {
         self.shutdown_flag.store(true, Ordering::Relaxed);
         // SAFETY: Posts `WM_QUIT` to terminate the message loop cleanly.
@@ -1533,13 +1655,11 @@ unsafe extern "system" fn wnd_proc(
         }
         WM_APP_TRAY => {
             let event = (lparam.0 as u32) & 0xFFFF;
-            if event == windows::Win32::UI::WindowsAndMessaging::WM_RBUTTONUP {
-                app.quit();
-            } else if event == windows::Win32::UI::WindowsAndMessaging::WM_LBUTTONUP
+            if event == windows::Win32::UI::WindowsAndMessaging::WM_LBUTTONUP
+                || event == windows::Win32::UI::WindowsAndMessaging::WM_RBUTTONUP
                 || event == windows::Win32::UI::WindowsAndMessaging::WM_LBUTTONDBLCLK
             {
-                app.panel_open = true;
-                app.emit_js("expand", &Value::Null);
+                app.show_tray_menu();
             }
             LRESULT(0)
         }

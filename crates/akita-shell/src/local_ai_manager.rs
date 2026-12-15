@@ -743,10 +743,9 @@ impl LocalAiManager {
 
 impl Drop for LocalAiManager {
     fn drop(&mut self) {
-        if let Some(mut c) = self.child.take() {
-            let _ = c.kill();
-            let _ = c.wait();
-        }
+        // Intentionally do NOT kill a running local AI server when akita-shell exits or restarts;
+        // the user can unload it explicitly from the Local AI tab.
+        let _ = self.child.take();
     }
 }
 
