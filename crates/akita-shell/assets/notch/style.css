@@ -769,7 +769,8 @@ input[type=range], input[type=range]::-webkit-slider-thumb, select, [data-tray],
 @keyframes toastIn { from { opacity: 0; transform: translateY(-6px) scale(.97); } to { opacity: 1; transform: none; } }
 
 /* Botón rápido de energía arriba a la izquierda + desplegable */
-.bar-power { padding: 0 7px; color: var(--sub); }
+.bar-power { flex: none; padding: 0 7px; color: var(--sub); }
+.bar-label { flex: none; }
 .bar-power:hover, .bar-power.on { color: var(--red); }
 .bar-power i, .bar-power svg { width: 14px; height: 14px; display: block; }
 .power-pop { left: 12px; width: 224px; }

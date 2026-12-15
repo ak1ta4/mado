@@ -1447,8 +1447,20 @@ impl ShellApp {
     }
 
     fn restart_self(&mut self) {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         if let Ok(exe) = std::env::current_exe() {
-            let _ = std::process::Command::new(exe).spawn();
+            // If `mado.exe` was hot-rebuilt while running as `mado.old.exe`, launch the new `mado.exe`.
+            let candidate = exe.with_file_name("mado.exe");
+            let target = if candidate.exists() { candidate } else { exe };
+            let target_str = target.display().to_string().replace('\'', "''");
+            // Wait 700ms so this process finishes unregistering its AppBar and embedded GlazeWM
+            // cleanly BEFORE the new instance registers its AppBar and tiles windows.
+            let script = format!("Start-Sleep -Milliseconds 700; Start-Process -FilePath '{target_str}'");
+            let _ = std::process::Command::new("powershell.exe")
+                .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn();
         }
         self.quit();
     }
