@@ -1,0 +1,111 @@
+//! Win32 system tray icon (`Shell_NotifyIconW`) with RAII cleanup on `Drop`.
+
+use std::mem::size_of;
+
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::Shell::{
+    NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
+    Shell_NotifyIconW,
+};
+use windows::Win32::UI::WindowsAndMessaging::{IDI_APPLICATION, LoadIconW};
+
+use crate::error::Win32Error;
+
+/// RAII wrapper for a Win32 system tray icon (`Shell_NotifyIconW`).
+#[derive(Debug)]
+pub struct TrayIcon {
+    hwnd: HWND,
+    id: u32,
+    added: bool,
+}
+
+impl TrayIcon {
+    /// Creates and registers a system tray icon with tooltip `"Akita Shell"`.
+    pub fn new_default(hwnd: HWND, callback_message: u32) -> Result<Self, Win32Error> {
+        Self::new(hwnd, 1, callback_message, "Akita Shell")
+    }
+
+    /// Creates and registers a system tray icon for `hwnd`.
+    pub fn new(
+        hwnd: HWND,
+        id: u32,
+        callback_message: u32,
+        tooltip: &str,
+    ) -> Result<Self, Win32Error> {
+        // SAFETY: `LoadIconW` with `None` and `IDI_APPLICATION` loads the standard app icon.
+        let hicon = unsafe { LoadIconW(None, IDI_APPLICATION) }
+            .map_err(|e| Win32Error::api("LoadIconW", e))?;
+
+        let mut nid = NOTIFYICONDATAW {
+            cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: hwnd,
+            uID: id,
+            uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
+            uCallbackMessage: callback_message,
+            hIcon: hicon,
+            ..Default::default()
+        };
+        write_tooltip(&mut nid.szTip, tooltip);
+
+        // SAFETY: `nid` is fully initialized with `cbSize` and valid `hWnd`.
+        let ok = unsafe { Shell_NotifyIconW(NIM_ADD, &raw const nid).as_bool() };
+        if !ok {
+            return Err(Win32Error::Message(
+                "Shell_NotifyIconW(NIM_ADD) failed".to_owned(),
+            ));
+        }
+
+        Ok(Self {
+            hwnd,
+            id,
+            added: true,
+        })
+    }
+
+    /// Updates the tray icon tooltip text.
+    pub fn set_tooltip(&mut self, tooltip: &str) -> Result<(), Win32Error> {
+        let mut nid = NOTIFYICONDATAW {
+            cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: self.hwnd,
+            uID: self.id,
+            uFlags: NIF_TIP,
+            ..Default::default()
+        };
+        write_tooltip(&mut nid.szTip, tooltip);
+
+        // SAFETY: `nid` is initialized with `cbSize`, `hWnd`, `uID`, and `NIF_TIP`.
+        let ok = unsafe { Shell_NotifyIconW(NIM_MODIFY, &raw const nid).as_bool() };
+        if ok {
+            Ok(())
+        } else {
+            Err(Win32Error::Message(
+                "Shell_NotifyIconW(NIM_MODIFY) failed".to_owned(),
+            ))
+        }
+    }
+}
+
+impl Drop for TrayIcon {
+    fn drop(&mut self) {
+        if self.added {
+            let nid = NOTIFYICONDATAW {
+                cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+                hWnd: self.hwnd,
+                uID: self.id,
+                ..Default::default()
+            };
+            // SAFETY: `nid` identifies the tray icon registered in `TrayIcon::new`.
+            unsafe {
+                let _ = Shell_NotifyIconW(NIM_DELETE, &raw const nid);
+            }
+            self.added = false;
+        }
+    }
+}
+
+fn write_tooltip(dst: &mut [u16; 128], text: &str) {
+    dst.fill(0);
+    for (slot, unit) in dst.iter_mut().take(127).zip(text.encode_utf16()) {
+        *slot = unit;
+    }
+}

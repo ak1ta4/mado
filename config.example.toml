@@ -1,0 +1,45 @@
+# Akita Shell — Ejemplo de configuración
+# Ubicación real en Windows: %APPDATA%\akita-shell\config.toml
+# Se crea automáticamente al arrancar si no existe. Edita los atajos o rutas y reinicia akita-shell.
+
+label = "秋田"
+clock_24h = true
+app_bar = true
+app_bar_height = 40
+home_server = "http://127.0.0.1:47800"
+theme = "akita-oled"
+
+[hotkeys]
+# Buscador rápido de apps, juegos de Steam y archivos
+launcher = "Ctrl+Q"
+# Abrir/cerrar pestaña de IA Local
+ask_ai = "Alt+Q"
+# Conmutar salida de audio (SoundSwitch nativo)
+soundswitch = "Ctrl+Alt+Z"
+# Rotar al siguiente fondo de pantalla de [wallpaper].folder
+next_wallpaper = "Ctrl+Alt+W"
+# Ciclar tema visual (próximamente temas adicionales)
+theme_cycle = "Ctrl+Alt+T"
+
+[wallpaper]
+# Carpeta con múltiples fondos de pantalla (.jpg, .jpeg, .png, .bmp, .webp)
+folder = 'D:\OneDrive\Pictures\Wallpapers\Themes'
+# Escanear también subcarpetas dentro de `folder`
+recursive = true
+
+[wm]
+# Activar GlazeWM embebido (lee directamente %USERPROFILE%\.glzr\glazewm\config.yaml)
+enabled = true
+
+[audio]
+# Lista blanca de salidas de audio para SoundSwitch y el desplegable de volumen.
+# Déjalo vacío (`[]`) para mostrar todas las salidas de Windows.
+allowed_outputs = [
+    "FiiO K11",
+    "Salida digital",
+    "Optical",
+    "S/PDIF",
+]
+
+[local_ai]
+llama_server_path = 'C:\Users\akita\AppData\Local\Programs\llama-cpp\llama-server.exe'

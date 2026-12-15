@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <title>Akita Shell</title>
+  <style>/*__STYLE__*/</style>
+</head>
+<body data-theme="akita-oled">
+  <div id="shell">
+    <!-- ===== Barra ===== -->
+    <div id="bar">
+      <div class="bar-side bar-left">
+        <button class="bar-btn bar-label" id="barLabel" data-open-view="system" title="Carpetas, apps y energía">秋田</button>
+        <div class="bar-win" id="barWin"><span id="barWinTitle"></span></div>
+      </div>
+      <div class="bar-side bar-right">
+        <button class="bar-btn bar-media" id="barMedia" title="Reproducir / pausar" hidden><span id="barMediaTxt"></span></button>
+        <button class="bar-btn bar-stats" id="barStats" data-open-view="stats" title="Sistema"></button>
+        <button class="bar-btn bar-usage bar-gemini" id="barAi" data-open-view="ai" title="AI Quotas &amp; Local AI"><i data-icon="bot"></i><span id="barAiTxt">AI</span></button>
+        <button class="bar-btn" id="barVol" title="Audio (clic: salidas / mezclador, rueda: volumen)"></button>
+      </div>
+    </div>
+
+    <!-- Desplegable bajo el volumen: SoundSwitch + Mezclador -->
+    <div id="pop" class="pop" hidden></div>
+
+    <!-- ===== Isla / Notch ===== -->
+    <div id="island" class="island">
+      <span class="ear ear-l"></span><span class="ear ear-r"></span>
+      <span class="tongue tongue-l"><svg viewBox="0 0 22 9" preserveAspectRatio="none"><path d="M0,0 C11,0 10,9 22,9 L22,0 Z"/></svg></span><span class="tongue tongue-mid"></span><span class="tongue tongue-r"><svg viewBox="0 0 22 9" preserveAspectRatio="none"><path d="M0,0 C11,0 10,9 22,9 L22,0 Z"/></svg></span>
+
+      <!-- Compacto -->
+      <div class="compact" id="compact">
+        <div class="c-left" id="cLeft"></div>
+        <div class="c-clock" id="cClock"><span class="c-date" id="cDate"></span><span class="c-time" id="cTime"></span></div>
+        <div class="c-right" id="cRight"><canvas id="miniViz" width="64" height="40"></canvas></div>
+      </div>
+
+      <!-- Expandido -->
+      <div class="expanded" id="expanded">
+        <header class="x-head">
+          <button class="chip home" data-view="system" title="Carpetas y apps"><span id="label">秋田</span><i data-icon="chevron"></i></button>
+          <div class="active-win" id="activeWin"><span id="activeThemeBadge">akita-oled</span></div>
+          <nav class="tabs">
+            <button class="tab" data-view="search" title="Buscador (Ctrl+Q)"><i data-icon="search"></i></button>
+            <button class="tab" data-view="main" title="Inicio"><i data-icon="home"></i></button>
+            <button class="tab" data-view="stats" title="Sistema"><i data-icon="cpu"></i></button>
+            <button class="tab" data-view="tasks" title="Tareas (home-dashboard)"><i data-icon="list"></i><span class="badge" id="taskBadge"></span></button>
+            <button class="tab tab-gemini" data-view="ai" title="IA y Cuotas"><i data-icon="bot"></i></button>
+          </nav>
+          <button class="chip" id="themeChip" title="Cambiar tema (Ctrl+Alt+T)"><i data-icon="moon"></i><span id="themeChipTxt">OLED</span></button>
+        </header>
+
+        <!-- Buscador -->
+        <section class="view" data-name="search">
+          <div class="ls-box"><i data-icon="search"></i><span class="ls-field"><input id="lsInput" placeholder="Buscar apps, juegos, temas o =cálculo..." autocomplete="off" spellcheck="false"></span><span class="ls-key">Ctrl+Q</span></div>
+          <div class="ls-list" id="lsList"></div>
+          <div class="ls-hint">&uarr;&darr; elegir &middot; Enter abrir &middot; Esc cerrar</div>
+        </section>
+
+        <!-- Inicio -->
+        <section class="view" data-name="main">
+          <div class="grid">
+            <div class="card media" id="mediaCard">
+              <canvas id="bigViz" class="big-viz" width="400" height="120"></canvas>
+              <div class="m-top">
+                <div class="m-art" id="mArt"><i data-icon="music"></i></div>
+                <div class="m-meta">
+                  <div class="m-title" id="mTitle">Nada sonando</div>
+                  <div class="m-artist" id="mArtist">Pon algo de música</div>
+                  <div class="m-app" id="mApp"></div>
+                </div>
+              </div>
+              <div class="m-controls">
+                <button class="icon-btn lg" id="mPrev" title="Anterior"><i data-icon="prev"></i></button>
+                <button class="icon-btn xl play" id="mPlay" title="Reproducir / pausar"><i data-icon="play"></i></button>
+                <button class="icon-btn lg" id="mNext" title="Siguiente"><i data-icon="next"></i></button>
+              </div>
+            </div>
+
+            <div class="card cal" id="calCard">
+              <div class="cal-head">
+                <div>
+                  <div class="big-time" id="bigTime"></div>
+                  <div class="big-date" id="bigDate"></div>
+                </div>
+                <div class="cal-nav">
+                  <button class="icon-btn sm" id="calPrev" title="Mes anterior"><i data-icon="left"></i></button>
+                  <button class="cal-month" id="calMonth"></button>
+                  <button class="icon-btn sm" id="calNext" title="Mes siguiente"><i data-icon="right"></i></button>
+                </div>
+              </div>
+              <div class="cal-grid" id="calGrid"></div>
+            </div>
+          </div>
+
+          <div class="controls">
+            <div class="sliders">
+              <div class="slider-row">
+                <button class="icon-btn" id="volMute" title="Silenciar"><i data-icon="vol"></i></button>
+                <input type="range" id="volRange" min="0" max="100" step="1">
+                <span class="pct" id="volPct">0%</span>
+              </div>
+              <div class="slider-row">
+                <button class="icon-btn" id="audioPopBtn" title="Salidas de audio (SoundSwitch)"><i data-icon="speaker"></i></button>
+                <span class="pop-name" id="activeAudioDev" style="flex:1;cursor:pointer;">Audio Output</span>
+                <button class="chip" id="soundSwitchBtn" title="Cambiar salida (Ctrl+Alt+Z)">Switch</button>
+              </div>
+            </div>
+            <div class="actions">
+              <button class="action" data-uri="ms-screenclip:"><i data-icon="shot"></i><span>Captura</span></button>
+              <button class="action" id="themeBtn"><i data-icon="moon"></i><span>Tema</span></button>
+              <button class="action" data-view="ai"><i data-icon="bot"></i><span>IA</span></button>
+              <button class="action" data-view="system"><i data-icon="gear"></i><span>Sistema</span></button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Sistema / Stats -->
+        <section class="view" data-name="stats">
+          <div class="stats" id="stats"></div>
+        </section>
+
+        <!-- Tareas (home-dashboard) -->
+        <section class="view" data-name="tasks">
+          <form class="task-form" id="taskForm" autocomplete="off">
+            <input type="text" id="taskText" placeholder="Nueva tarea o recordatorio…" maxlength="300">
+            <button type="submit" class="icon-btn add" title="Añadir"><i data-icon="plus"></i></button>
+          </form>
+          <div class="tasks" id="tasks" style="margin-top:8px;"></div>
+        </section>
+
+        <!-- IA: arch.gimeno.dev Quotas + 30d Chart + Local AI -->
+        <section class="view" data-name="ai">
+          <div class="ai-scroll">
+            <div class="aq-wrap" id="aiQuotas"></div>
+            <div class="lai" id="localAi"></div>
+          </div>
+        </section>
+
+        <!-- Carpetas y sistema -->
+        <section class="view" data-name="system">
+          <div class="sub-head"><button class="icon-btn" data-view="main"><i data-icon="left"></i></button><span>Carpetas, apps y energía</span></div>
+          <div class="tiles" style="grid-template-columns:repeat(5,1fr);">
+            <button class="tile" data-uri="C:\Users\akita"><i data-icon="home"></i><span>Inicio</span></button>
+            <button class="tile" data-uri="C:\Users\akita\Downloads"><i data-icon="folder"></i><span>Descargas</span></button>
+            <button class="tile" data-uri="C:\Users\akita\Documents"><i data-icon="folder"></i><span>Documentos</span></button>
+            <button class="tile" data-uri="C:\Users\akita\Pictures"><i data-icon="folder"></i><span>Imágenes</span></button>
+            <button class="tile" data-uri="D:\OneDrive\Pictures\Wallpapers\Themes"><i data-icon="folder"></i><span>Wallpapers</span></button>
+          </div>
+          <div class="tiles" style="grid-template-columns:repeat(5,1fr);">
+            <button class="tile" data-uri="ms-settings:"><i data-icon="gear"></i><span>Configuración</span></button>
+            <button class="tile" data-launch="taskmgr"><i data-icon="chart"></i><span>Admin. tareas</span></button>
+            <button class="tile" data-launch="terminal"><i data-icon="term"></i><span>Terminal</span></button>
+            <button class="tile" data-launch="explorer"><i data-icon="folder"></i><span>Explorador</span></button>
+            <button class="tile" data-launch="rundll32.exe user32.dll,LockWorkStation"><i data-icon="lock"></i><span>Bloquear</span></button>
+          </div>
+          <div class="plan-title">Tema de Akita Shell</div>
+          <div class="plans" id="themePlans">
+            <button class="chip" data-select-theme="akita-oled">Akita OLED</button>
+            <button class="chip" data-select-theme="oriel">Oriel</button>
+            <button class="chip" data-select-theme="nothing">Nothing</button>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+  <div id="aqTooltip" class="aq-tooltip" hidden></div>
+  <script>/*__SCRIPT__*/</script>
+</body>
+</html>
