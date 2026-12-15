@@ -1443,7 +1443,7 @@ function renderLS() {
   lsList.innerHTML = LS.items.map((it, i) => {
     const group = it.type === 'file' ? 'Archivos y carpetas' : (qt ? 'Apps y juegos' : 'Lo que más usas');
     const head = group !== lastGroup ? `<div class="ls-group">${group}</div>` : ''; lastGroup = group;
-    const iconPath = it.path && !String(it.path).startsWith('steam://') ? it.path : '';
+    const iconPath = it.path || '';
     const img = it.icon ? `<img src="${esc(it.icon)}" alt="">`
       : iconPath ? `<img data-ficon="${esc(iconPath)}" alt="" hidden><i class="ls-gly">${icon(it.type === 'file' ? (it.dir ? 'folder' : 'file') : (it.type === 'game' ? 'game' : 'grid'))}</i>`
       : `<i class="ls-gly">${icon(it.type === 'game' ? 'game' : 'grid')}</i>`;

@@ -794,21 +794,12 @@ impl ShellApp {
                 self.resolve_js(env.id, &list);
             }
             "launcher-files" => {
-                let q = env.payload.as_str().unwrap_or("");
-                let hits = self.search_index.query(q, 12);
-                let out: Vec<Value> = hits
-                    .into_iter()
-                    .map(|h| {
-                        json!({
-                            "id": h.id,
-                            "name": h.title,
-                            "sub": h.subtitle,
-                            "kind": "app",
-                            "path": h.subtitle
-                        })
-                    })
-                    .collect();
-                self.resolve_js(env.id, &Value::Array(out));
+                let q = env.payload.as_str().unwrap_or("").trim().to_owned();
+                if q.len() < 2 {
+                    self.resolve_js(env.id, &Value::Array(Vec::new()));
+                } else {
+                    self.spawn_async_reply(env.id, move || search_user_files(&q, 8));
+                }
             }
             "launcher-open" => {
                 let item_type = env
@@ -1303,6 +1294,13 @@ impl ShellApp {
         let mut apps = Vec::new();
         let mut games = Vec::new();
         for e in self.search_index.entries() {
+            if e.category.eq_ignore_ascii_case("Action") {
+                continue;
+            }
+            let lower = e.title.to_ascii_lowercase();
+            if lower.contains("uninstall") || lower.contains("desinstalar") {
+                continue;
+            }
             let item = json!({
                 "id": e.id,
                 "name": e.title,
@@ -1310,7 +1308,10 @@ impl ShellApp {
                 "target": e.exec_target,
                 "path": e.exec_target
             });
-            if e.category == "Steam" {
+            if e.exec_target.starts_with("steam://")
+                || e.category.eq_ignore_ascii_case("Steam")
+                || e.category.eq_ignore_ascii_case("Game")
+            {
                 games.push(item);
             } else {
                 apps.push(item);
@@ -2129,6 +2130,79 @@ fn primary_monitor_rect() -> (i32, i32, i32, i32) {
     } else {
         (0, 0, 1920, 1080)
     }
+}
+
+fn search_user_files(query: &str, max_results: usize) -> Value {
+    let q_lower = query.to_ascii_lowercase();
+    let Some(home) = dirs::home_dir() else {
+        return Value::Array(Vec::new());
+    };
+    let roots = [
+        home.join("Desktop"),
+        home.join("Downloads"),
+        home.join("Documents"),
+        home.join("Pictures"),
+        home.join("Videos"),
+    ];
+
+    let mut matches: Vec<(u8, String, String, bool)> = Vec::new();
+    let mut stack: Vec<(PathBuf, u8)> = roots
+        .into_iter()
+        .filter(|p| p.is_dir())
+        .map(|p| (p, 0))
+        .collect();
+    let mut visited = 0usize;
+
+    while let Some((dir, depth)) = stack.pop() {
+        if visited > 4000 || matches.len() >= max_results * 3 {
+            break;
+        }
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            visited += 1;
+            let path = entry.path();
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if name.starts_with('.') || name.eq_ignore_ascii_case("desktop.ini") {
+                continue;
+            }
+            let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
+            if is_dir {
+                let lower = name.to_ascii_lowercase();
+                if matches!(
+                    lower.as_str(),
+                    "node_modules" | "target" | ".git" | ".venv" | "__pycache__" | "dist" | "build"
+                ) {
+                    continue;
+                }
+                if depth < 2 {
+                    stack.push((path.clone(), depth + 1));
+                }
+            } else if path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("lnk") || e.eq_ignore_ascii_case("url"))
+            {
+                continue;
+            }
+
+            let lower = name.to_ascii_lowercase();
+            if lower.contains(&q_lower) {
+                let rank = u8::from(!lower.starts_with(&q_lower));
+                matches.push((rank, name.to_owned(), path.display().to_string(), is_dir));
+            }
+        }
+    }
+
+    matches.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.len().cmp(&b.1.len())));
+    let out: Vec<Value> = matches
+        .into_iter()
+        .take(max_results)
+        .map(|(_, name, path, dir)| json!({ "name": name, "path": path, "dir": dir }))
+        .collect();
+    Value::Array(out)
 }
 
 fn launch_shell_target(target: &str) {

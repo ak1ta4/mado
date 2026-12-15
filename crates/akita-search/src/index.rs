@@ -168,7 +168,8 @@ impl SearchIndex {
                 let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
                     continue;
                 };
-                if stem.to_ascii_lowercase().contains("uninstall") {
+                let lower_stem = stem.to_ascii_lowercase();
+                if lower_stem.contains("uninstall") || lower_stem.contains("desinstalar") {
                     continue;
                 }
 
