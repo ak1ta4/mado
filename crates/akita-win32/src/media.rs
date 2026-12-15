@@ -94,19 +94,38 @@ impl GsmtcClient {
         }
     }
 
-    /// Queries the active media session on a background MTA thread, falling back to
-    /// inspecting Spotify / `YouTube` / Twitch / media player window titles when GSMTC
-    /// does not report a playing session.
+    /// Queries the active media session with strict priority:
+    /// 1. Playing dedicated music player (Spotify, Tidal, Apple Music, VLC, etc.) — GSMTC or Win32 window title
+    /// 2. Playing browser media (`YouTube`, Twitch, `SoundCloud`, etc.) — GSMTC or browser window title
+    /// 3. Paused dedicated music player (including cached Spotify track while Spotify is open)
+    /// 4. Paused browser media (GSMTC)
     pub fn query_media(&self) -> MediaState {
         let ignore_apps = self.ignore_apps.clone();
-        let gsmtc_state = run_on_mta(move || query_media_inner(&ignore_apps)).unwrap_or_default();
-        if gsmtc_state.is_playing && !gsmtc_state.title.is_empty() {
-            return gsmtc_state;
-        }
-
+        let gsmtc_sessions =
+            run_on_mta(move || query_gsmtc_states(&ignore_apps)).unwrap_or_default();
         let fallback = query_window_media_fallback(&self.ignore_apps);
-        if let Some(track) = fallback.playing {
-            if track.source_app.eq_ignore_ascii_case("Spotify")
+
+        // Update Spotify last-track cache whenever Spotify is playing (from GSMTC or window title).
+        let gsmtc_playing_dedicated = gsmtc_sessions
+            .iter()
+            .find(|s| s.is_playing && !is_browser_source(&s.source_app))
+            .cloned();
+        let gsmtc_playing_browser = gsmtc_sessions
+            .iter()
+            .find(|s| s.is_playing && is_browser_source(&s.source_app))
+            .cloned();
+        let gsmtc_paused_dedicated = gsmtc_sessions
+            .iter()
+            .find(|s| !s.is_playing && !is_browser_source(&s.source_app))
+            .cloned();
+        let gsmtc_paused_browser = gsmtc_sessions
+            .iter()
+            .find(|s| !s.is_playing && is_browser_source(&s.source_app))
+            .cloned();
+
+        let playing_dedicated = gsmtc_playing_dedicated.or(fallback.dedicated_playing);
+        if let Some(track) = playing_dedicated {
+            if track.source_app.to_ascii_lowercase().contains("spotify")
                 && let Ok(mut guard) = self.last_spotify.lock()
             {
                 *guard = Some(track.clone());
@@ -114,10 +133,15 @@ impl GsmtcClient {
             return track;
         }
 
-        if !gsmtc_state.title.is_empty() {
-            return gsmtc_state;
+        // Priority 2: Playing browser media (GSMTC first, then window-title fallback).
+        if let Some(track) = gsmtc_playing_browser.or(fallback.browser_playing) {
+            return track;
         }
 
+        // Priority 3: Paused dedicated music player (GSMTC or cached Spotify while Spotify is open).
+        if let Some(track) = gsmtc_paused_dedicated {
+            return track;
+        }
         if fallback.spotify_paused {
             if let Ok(guard) = self.last_spotify.lock()
                 && let Some(prev) = guard.as_ref()
@@ -130,11 +154,16 @@ impl GsmtcClient {
             *guard = None;
         }
 
-        MediaState::default()
+        // Priority 4: Paused browser media.
+        gsmtc_paused_browser.unwrap_or_default()
     }
 
     /// Toggles play/pause on the active non-ignored media session (with media-key fallback).
     pub fn play_pause(&self) -> Result<(), Win32Error> {
+        if self.prefer_media_key_for_spotify() {
+            send_media_key(VK_MEDIA_PLAY_PAUSE.0 as u8);
+            return Ok(());
+        }
         let ignore_apps = self.ignore_apps.clone();
         let res = run_on_mta(move || {
             let session = active_session(&ignore_apps)?
@@ -160,6 +189,10 @@ impl GsmtcClient {
 
     /// Skips to the next track on the active non-ignored media session (with media-key fallback).
     pub fn next(&self) -> Result<(), Win32Error> {
+        if self.prefer_media_key_for_spotify() {
+            send_media_key(VK_MEDIA_NEXT_TRACK.0 as u8);
+            return Ok(());
+        }
         let ignore_apps = self.ignore_apps.clone();
         let res = run_on_mta(move || {
             let session = active_session(&ignore_apps)?
@@ -185,6 +218,10 @@ impl GsmtcClient {
 
     /// Skips to the previous track on the active non-ignored media session (with media-key fallback).
     pub fn previous(&self) -> Result<(), Win32Error> {
+        if self.prefer_media_key_for_spotify() {
+            send_media_key(VK_MEDIA_PREV_TRACK.0 as u8);
+            return Ok(());
+        }
         let ignore_apps = self.ignore_apps.clone();
         let res = run_on_mta(move || {
             let session = active_session(&ignore_apps)?
@@ -206,6 +243,14 @@ impl GsmtcClient {
             send_media_key(VK_MEDIA_PREV_TRACK.0 as u8);
         }
         Ok(())
+    }
+
+    fn prefer_media_key_for_spotify(&self) -> bool {
+        let fb = query_window_media_fallback(&self.ignore_apps);
+        fb.dedicated_playing
+            .as_ref()
+            .is_some_and(|m| m.source_app.eq_ignore_ascii_case("Spotify"))
+            || fb.spotify_paused
     }
 }
 
@@ -263,12 +308,25 @@ fn active_session(
     ignore_apps: &[String],
 ) -> Result<Option<GlobalSystemMediaTransportControlsSession>, Win32Error> {
     let sessions = collect_sessions(ignore_apps)?;
-    if let Some(playing) = sessions.iter().find(|s| {
+    let is_playing = |s: &GlobalSystemMediaTransportControlsSession| {
         s.GetPlaybackInfo()
             .and_then(|info| info.PlaybackStatus())
             .is_ok_and(|st| st == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
-    }) {
-        return Ok(Some(playing.clone()));
+    };
+    let is_browser = |s: &GlobalSystemMediaTransportControlsSession| {
+        let app = s
+            .SourceAppUserModelId()
+            .map_or_default(|v| v.to_string_lossy());
+        is_browser_source(&app)
+    };
+    if let Some(s) = sessions.iter().find(|s| is_playing(s) && !is_browser(s)) {
+        return Ok(Some(s.clone()));
+    }
+    if let Some(s) = sessions.iter().find(|s| is_playing(s)) {
+        return Ok(Some(s.clone()));
+    }
+    if let Some(s) = sessions.iter().find(|s| !is_browser(s)) {
+        return Ok(Some(s.clone()));
     }
     Ok(sessions.into_iter().next())
 }
@@ -299,25 +357,43 @@ fn read_session_state(session: &GlobalSystemMediaTransportControlsSession) -> Op
     })
 }
 
-fn query_media_inner(ignore_apps: &[String]) -> Result<MediaState, Win32Error> {
+fn query_gsmtc_states(ignore_apps: &[String]) -> Result<Vec<MediaState>, Win32Error> {
     let sessions = collect_sessions(ignore_apps)?;
-    let mut fallback: Option<MediaState> = None;
+    let mut out = Vec::new();
     for session in &sessions {
         if let Some(state) = read_session_state(session) {
-            if state.is_playing {
-                return Ok(state);
-            }
-            if fallback.is_none() {
-                fallback = Some(state);
-            }
+            out.push(state);
         }
     }
-    Ok(fallback.unwrap_or_default())
+    Ok(out)
+}
+
+fn is_browser_source(source_app: &str) -> bool {
+    let lower = source_app.to_ascii_lowercase();
+    [
+        "firefox",
+        "chrome",
+        "msedge",
+        "edge",
+        "brave",
+        "opera",
+        "vivaldi",
+        "zen",
+        "waterfox",
+        "floorp",
+        "librewolf",
+        "chromium",
+        "thorium",
+        "arc.exe",
+    ]
+    .iter()
+    .any(|b| lower.contains(b))
 }
 
 #[derive(Default)]
 struct WindowFallbackResult {
-    playing: Option<MediaState>,
+    dedicated_playing: Option<MediaState>,
+    browser_playing: Option<MediaState>,
     spotify_paused: bool,
 }
 
@@ -401,10 +477,8 @@ fn query_window_media_fallback(ignore_apps: &[String]) -> WindowFallbackResult {
     }
 
     WindowFallbackResult {
-        playing: state
-            .spotify_playing
-            .or(state.browser_playing)
-            .or(state.other_playing),
+        dedicated_playing: state.spotify_playing.or(state.other_playing),
+        browser_playing: state.browser_playing,
         spotify_paused: state.spotify_paused,
     }
 }
