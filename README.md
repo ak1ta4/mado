@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/preview.png" alt="Mado (窓) — OLED Top Bar & Notch Preview" width="100%" />
+  <img src="assets/mado-demo.gif" alt="Mado (窓) — Interactive OLED Top Bar & Notch Demo" width="100%" />
 </p>
 
 ---
@@ -31,7 +31,7 @@
 - **Native SoundSwitch & Per-App Mixer (`CoreAudio` COM)** — `IPolicyConfig` output switching with device allowlist, clean OLED OSD toast (`Playback Device`), and `IAudioSessionManager2` per-app volume mixer with real app icons.
 - **Full System Tray Capture (`Shell_TrayWnd` Proxy + UIPI)** — Captures all tray icons (elevated and standard apps alike via `ChangeWindowMessageFilterEx`), supports pinning icons to the top bar (`barTrayPins`), and provides Mado's own tray menu (**Open config**, **Reload config**, **Restart**, **Exit** without interrupting running local AI servers).
 - **Instant Launcher (`Ctrl+Q`)** — Fuzzy search over Start Menu apps (clean `.exe` icons resolved via `IShellLinkW` with zero shortcut arrow overlay), Steam library games (with real Steam icons), real user files, and persistent **Most Used** history.
-- **Real-Time Performance & Media** — 1-second in-place smooth telemetry (CPU/cores, GPU/VRAM, RAM, disks, network, top processes via `home-dashboard`) and Windows GSMTC media controls with media-key fallback.
+- **Real-Time Performance & Media** — 1-second in-place smooth telemetry (CPU/cores, GPU/VRAM, RAM, disks, network, top processes via `home-dashboard`) and Windows GSMTC media controls with automatic Win32 fallback for **Spotify**, **YouTube**, **Twitch**, and media players.
 - **Local AI & Quota Telemetry (`Alt+Q`)** — Passive start/stop & live Prometheus/VRAM telemetry for **Tintero** and **llama-server** (never wakes sleeping models), plus Antigravity (`agy`) 5h/7d quotas, Razer Synapse mouse battery, and Bluetooth keyboard battery.
 - **Wallpaper Rotation (`Ctrl+Alt+W`)** — One-key desktop wallpaper rotation over any folder (configurable in `config.toml` or via the native folder picker inside Mado).
 

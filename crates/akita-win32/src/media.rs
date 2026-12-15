@@ -1,16 +1,26 @@
-//! Windows Global System Media Transport Controls (GSMTC) client.
+//! Windows Global System Media Transport Controls (GSMTC) client with
+//! Win32 window-title fallback for Spotify, `YouTube`, Twitch, and web/desktop players.
+
+use std::sync::{Arc, Mutex};
 
 use akita_core::state::MediaState;
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSession, GlobalSystemMediaTransportControlsSessionManager,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus,
 };
-use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
+use windows::Win32::Foundation::{BOOL, CloseHandle, HWND, LPARAM, RPC_E_CHANGED_MODE};
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
+use windows::Win32::System::Threading::{
+    OpenProcess, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE,
+    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE,
     VK_MEDIA_PREV_TRACK, keybd_event,
 };
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
+};
+use windows::core::PWSTR;
 
 use crate::error::Win32Error;
 
@@ -60,10 +70,12 @@ where
     .map_err(|_| Win32Error::Message("GSMTC background thread panicked".to_owned()))?
 }
 
-/// Client for querying and controlling Windows GSMTC media sessions.
+/// Client for querying and controlling Windows GSMTC media sessions, with
+/// automatic Win32 window-title fallback for Spotify, `YouTube`, Twitch, and players.
 #[derive(Debug, Clone)]
 pub struct GsmtcClient {
     ignore_apps: Vec<String>,
+    last_spotify: Arc<Mutex<Option<MediaState>>>,
 }
 
 impl Default for GsmtcClient {
@@ -76,15 +88,49 @@ impl GsmtcClient {
     /// Creates a new [`GsmtcClient`] ignoring sessions whose `source_app` matches any entry
     /// in `ignore_apps` (case-insensitive substring match).
     pub fn new(ignore_apps: Vec<String>) -> Self {
-        Self { ignore_apps }
+        Self {
+            ignore_apps,
+            last_spotify: Arc::new(Mutex::new(None)),
+        }
     }
 
-    /// Queries the active media session on a background MTA thread.
-    ///
-    /// Gracefully returns [`MediaState::default()`] if no active non-ignored session exists.
+    /// Queries the active media session on a background MTA thread, falling back to
+    /// inspecting Spotify / `YouTube` / Twitch / media player window titles when GSMTC
+    /// does not report a playing session.
     pub fn query_media(&self) -> MediaState {
         let ignore_apps = self.ignore_apps.clone();
-        run_on_mta(move || query_media_inner(&ignore_apps)).unwrap_or_default()
+        let gsmtc_state = run_on_mta(move || query_media_inner(&ignore_apps)).unwrap_or_default();
+        if gsmtc_state.is_playing && !gsmtc_state.title.is_empty() {
+            return gsmtc_state;
+        }
+
+        let fallback = query_window_media_fallback(&self.ignore_apps);
+        if let Some(track) = fallback.playing {
+            if track.source_app.eq_ignore_ascii_case("Spotify")
+                && let Ok(mut guard) = self.last_spotify.lock()
+            {
+                *guard = Some(track.clone());
+            }
+            return track;
+        }
+
+        if !gsmtc_state.title.is_empty() {
+            return gsmtc_state;
+        }
+
+        if fallback.spotify_paused {
+            if let Ok(guard) = self.last_spotify.lock()
+                && let Some(prev) = guard.as_ref()
+            {
+                let mut paused = prev.clone();
+                paused.is_playing = false;
+                return paused;
+            }
+        } else if let Ok(mut guard) = self.last_spotify.lock() {
+            *guard = None;
+        }
+
+        MediaState::default()
     }
 
     /// Toggles play/pause on the active non-ignored media session (with media-key fallback).
@@ -164,10 +210,10 @@ impl GsmtcClient {
 }
 
 fn send_media_key(vk: u8) {
-    // SAFETY: Standard Win32 virtual media key press/release.
+    // SAFETY: Standard Win32 virtual media key press/release with EXTENDEDKEY flag.
     unsafe {
-        keybd_event(vk, 0, KEYBD_EVENT_FLAGS(0), 0);
-        keybd_event(vk, 0, KEYEVENTF_KEYUP, 0);
+        keybd_event(vk, 0, KEYEVENTF_EXTENDEDKEY, 0);
+        keybd_event(vk, 0, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP, 0);
     }
 }
 
@@ -267,4 +313,331 @@ fn query_media_inner(ignore_apps: &[String]) -> Result<MediaState, Win32Error> {
         }
     }
     Ok(fallback.unwrap_or_default())
+}
+
+#[derive(Default)]
+struct WindowFallbackResult {
+    playing: Option<MediaState>,
+    spotify_paused: bool,
+}
+
+struct EnumWindowsState<'a> {
+    ignore_apps: &'a [String],
+    spotify_playing: Option<MediaState>,
+    browser_playing: Option<MediaState>,
+    other_playing: Option<MediaState>,
+    spotify_paused: bool,
+}
+
+unsafe extern "system" fn enum_media_window_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    // SAFETY: `lparam` points to `EnumWindowsState` alive for the duration of `EnumWindows`.
+    let state = unsafe { &mut *(lparam.0 as *mut EnumWindowsState<'_>) };
+    // SAFETY: Querying window text length for an enumerated top-level window.
+    let len = unsafe { GetWindowTextLengthW(hwnd) };
+    if len <= 0 {
+        return BOOL(1);
+    }
+    let mut buf = vec![0u16; (len as usize) + 1];
+    // SAFETY: Buffer has `len + 1` u16 slots for the title + NUL terminator.
+    let written = unsafe { GetWindowTextW(hwnd, &mut buf) };
+    if written <= 0 {
+        return BOOL(1);
+    }
+    let title = String::from_utf16_lossy(&buf[..written as usize]);
+    let mut pid = 0u32;
+    // SAFETY: Standard Win32 query for the owning process ID.
+    unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&raw mut pid));
+    }
+    if pid == 0 {
+        return BOOL(1);
+    }
+    let Some(exe_name) = process_exe_name(pid) else {
+        return BOOL(1);
+    };
+    if is_ignored(&exe_name, state.ignore_apps) {
+        return BOOL(1);
+    }
+
+    let exe_lower = exe_name.to_ascii_lowercase();
+    if exe_lower == "spotify.exe" {
+        if let Some(media) = parse_media_window_title(&exe_lower, &title) {
+            if state.spotify_playing.is_none() {
+                state.spotify_playing = Some(media);
+            }
+        } else if title.trim().starts_with("Spotify") {
+            state.spotify_paused = true;
+        }
+        return BOOL(1);
+    }
+
+    if let Some(media) = parse_media_window_title(&exe_lower, &title) {
+        if is_browser_exe(&exe_lower) {
+            if state.browser_playing.is_none() {
+                state.browser_playing = Some(media);
+            }
+        } else if state.other_playing.is_none() {
+            state.other_playing = Some(media);
+        }
+    }
+    BOOL(1)
+}
+
+fn query_window_media_fallback(ignore_apps: &[String]) -> WindowFallbackResult {
+    let mut state = EnumWindowsState {
+        ignore_apps,
+        spotify_playing: None,
+        browser_playing: None,
+        other_playing: None,
+        spotify_paused: false,
+    };
+
+    // SAFETY: `enum_media_window_proc` is a valid callback and `&raw mut state` remains valid until `EnumWindows` returns.
+    unsafe {
+        let _ = EnumWindows(
+            Some(enum_media_window_proc),
+            LPARAM((&raw mut state) as isize),
+        );
+    }
+
+    WindowFallbackResult {
+        playing: state
+            .spotify_playing
+            .or(state.browser_playing)
+            .or(state.other_playing),
+        spotify_paused: state.spotify_paused,
+    }
+}
+
+fn process_exe_name(pid: u32) -> Option<String> {
+    // SAFETY: `OpenProcess` with `PROCESS_QUERY_LIMITED_INFORMATION` is safe for any PID.
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+    let mut buf = vec![0u16; 512];
+    let mut size = buf.len() as u32;
+    // SAFETY: `buf` is a writable UTF-16 buffer of length `size`.
+    let ok = unsafe {
+        QueryFullProcessImageNameW(
+            handle,
+            PROCESS_NAME_FORMAT(0),
+            PWSTR(buf.as_mut_ptr()),
+            &raw mut size,
+        )
+    }
+    .is_ok();
+    // SAFETY: `handle` was successfully opened by `OpenProcess`.
+    unsafe {
+        let _ = CloseHandle(handle);
+    }
+    if !ok || size == 0 {
+        return None;
+    }
+    let full = String::from_utf16_lossy(&buf[..size as usize]);
+    full.rsplit(['\\', '/']).next().map(str::to_owned)
+}
+
+fn is_browser_exe(exe_lower: &str) -> bool {
+    matches!(
+        exe_lower,
+        "firefox.exe"
+            | "chrome.exe"
+            | "msedge.exe"
+            | "brave.exe"
+            | "opera.exe"
+            | "opera_gx.exe"
+            | "vivaldi.exe"
+            | "zen.exe"
+            | "waterfox.exe"
+            | "arc.exe"
+            | "floorp.exe"
+            | "librewolf.exe"
+            | "thorium.exe"
+            | "chromium.exe"
+    )
+}
+
+fn strip_browser_suffix(raw: &str) -> &str {
+    const SUFFIXES: &[&str] = &[
+        " — Mozilla Firefox",
+        " - Mozilla Firefox",
+        " — Firefox Developer Edition",
+        " - Firefox Developer Edition",
+        " — Zen Browser",
+        " - Zen Browser",
+        " — Waterfox",
+        " - Waterfox",
+        " — Floorp",
+        " - Floorp",
+        " — LibreWolf",
+        " - LibreWolf",
+        " - Google Chrome",
+        " - Microsoft\u{200b} Edge",
+        " - Microsoft Edge",
+        " - Brave",
+        " - Opera",
+        " - Opera GX",
+        " - Vivaldi",
+        " - Arc",
+        " - Chromium",
+        " - Thorium",
+    ];
+    let mut cur = raw.trim();
+    for suffix in SUFFIXES {
+        if let Some(stripped) = cur.strip_suffix(suffix) {
+            cur = stripped.trim();
+            break;
+        }
+    }
+    // Strip leading notification counts like "(3) " or play glyph "▶ ".
+    if cur.starts_with('(')
+        && let Some(close) = cur.find(") ")
+        && cur[1..close].chars().all(|c| c.is_ascii_digit())
+    {
+        cur = cur[close + 2..].trim();
+    }
+    cur = cur.trim_start_matches(['▶', '▸', '►', ' ']);
+    cur.trim()
+}
+
+/// Parses a Win32 window title from a media player or browser tab into a [`MediaState`].
+pub(crate) fn parse_media_window_title(exe_lower: &str, raw_title: &str) -> Option<MediaState> {
+    let trimmed = raw_title.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    if exe_lower == "spotify.exe" {
+        if trimmed.starts_with("Spotify") {
+            return None;
+        }
+        let (artist, title) = trimmed.split_once(" - ")?;
+        let artist = artist.trim();
+        let title = title.trim();
+        if title.is_empty() {
+            return None;
+        }
+        return Some(MediaState {
+            is_playing: true,
+            title: title.to_owned(),
+            artist: artist.to_owned(),
+            album: String::new(),
+            source_app: "Spotify".to_owned(),
+        });
+    }
+
+    if is_browser_exe(exe_lower) {
+        let cleaned = strip_browser_suffix(trimmed);
+        if let Some(body) = cleaned.strip_suffix(" - YouTube Music") {
+            return parse_site_media(body, "YouTube Music", true);
+        }
+        if let Some(body) = cleaned.strip_suffix(" - YouTube") {
+            return parse_site_media(body, "YouTube", true);
+        }
+        if let Some(body) = cleaned.strip_suffix(" - Twitch") {
+            return parse_site_media(body, "Twitch", false);
+        }
+        if let Some(body) = cleaned.strip_suffix(" - SoundCloud") {
+            return parse_site_media(body, "SoundCloud", true);
+        }
+        if let Some(body) = cleaned.strip_suffix(" - Apple Music") {
+            return parse_site_media(body, "Apple Music", true);
+        }
+        if let Some(body) = cleaned.strip_suffix(" - Deezer") {
+            return parse_site_media(body, "Deezer", true);
+        }
+        if let Some(body) = cleaned.strip_suffix(" - TIDAL") {
+            return parse_site_media(body, "TIDAL", true);
+        }
+        if let Some(body) = cleaned
+            .strip_suffix(" | Spotify")
+            .or_else(|| cleaned.strip_suffix(" - Spotify"))
+        {
+            return parse_site_media(body, "Spotify", true);
+        }
+        return None;
+    }
+
+    if exe_lower == "vlc.exe"
+        && let Some(body) = trimmed.strip_suffix(" - VLC media player")
+    {
+        return parse_site_media(body, "VLC", true);
+    }
+
+    None
+}
+
+fn parse_site_media(body: &str, source_app: &str, split_artist_title: bool) -> Option<MediaState> {
+    let body = body.trim();
+    if body.is_empty()
+        || body.eq_ignore_ascii_case(source_app)
+        || body.eq_ignore_ascii_case("Home")
+        || body.eq_ignore_ascii_case("Inicio")
+        || body.eq_ignore_ascii_case("Subscriptions")
+        || body.eq_ignore_ascii_case("Suscripciones")
+    {
+        return None;
+    }
+
+    let (artist, title) = if split_artist_title
+        && let Some((a, t)) = body.split_once(" - ")
+        && !a.trim().is_empty()
+        && !t.trim().is_empty()
+    {
+        (a.trim().to_owned(), t.trim().to_owned())
+    } else {
+        (source_app.to_owned(), body.to_owned())
+    };
+
+    Some(MediaState {
+        is_playing: true,
+        title,
+        artist,
+        album: String::new(),
+        source_app: source_app.to_owned(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_spotify_playing_and_paused_titles() {
+        let playing = parse_media_window_title("spotify.exe", "MEMI - LOVE SONG")
+            .expect("spotify playing title");
+        assert!(playing.is_playing);
+        assert_eq!(playing.artist, "MEMI");
+        assert_eq!(playing.title, "LOVE SONG");
+        assert_eq!(playing.source_app, "Spotify");
+
+        assert!(parse_media_window_title("spotify.exe", "Spotify Premium").is_none());
+        assert!(parse_media_window_title("spotify.exe", "Spotify Free").is_none());
+    }
+
+    #[test]
+    fn parses_youtube_and_twitch_browser_tabs() {
+        let yt = parse_media_window_title(
+            "firefox.exe",
+            "(2) Daft Punk - Instant Crush - YouTube — Mozilla Firefox",
+        )
+        .expect("youtube tab");
+        assert!(yt.is_playing);
+        assert_eq!(yt.artist, "Daft Punk");
+        assert_eq!(yt.title, "Instant Crush");
+        assert_eq!(yt.source_app, "YouTube");
+
+        let tw = parse_media_window_title("chrome.exe", "IlloJuan - Twitch - Google Chrome")
+            .expect("twitch tab");
+        assert!(tw.is_playing);
+        assert_eq!(tw.artist, "Twitch");
+        assert_eq!(tw.title, "IlloJuan");
+        assert_eq!(tw.source_app, "Twitch");
+    }
+
+    #[test]
+    fn ignores_non_media_browser_tabs() {
+        assert!(
+            parse_media_window_title("firefox.exe", "ak1ta4/mado — Mozilla Firefox").is_none()
+        );
+        assert!(parse_media_window_title("firefox.exe", "YouTube — Mozilla Firefox").is_none());
+    }
 }
