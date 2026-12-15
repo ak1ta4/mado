@@ -16,6 +16,10 @@
   <img src="https://img.shields.io/badge/License-MIT-A9B665?style=flat-square" alt="MIT License" />
 </p>
 
+<p align="center">
+  <img src="assets/preview.png" alt="Mado (窓) — OLED Top Bar & Notch Preview" width="100%" />
+</p>
+
 ---
 
 **Mado** (*窓*, Japanese for *window*, inspired by traditional *shōji* sliding paper panels) replaces a stack of separate Windows desktop utilities with a single, lightweight native Rust GUI binary (`mado.exe`) — zero background console window, crisp Per-Monitor V2 HiDPI rendering, and instant response.
