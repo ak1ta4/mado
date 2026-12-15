@@ -899,31 +899,38 @@ impl ShellApp {
                 self.resolve_js(env.id, &Value::Bool(true));
             }
             "power" => {
+                use std::os::windows::process::CommandExt;
+                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
                 if let Some(action) = env.payload.as_str() {
                     match action {
                         "lock" => {
                             let _ = std::process::Command::new("rundll32.exe")
                                 .args(["user32.dll,LockWorkStation"])
+                                .creation_flags(CREATE_NO_WINDOW)
                                 .spawn();
                         }
                         "sleep" => {
                             let _ = std::process::Command::new("rundll32.exe")
                                 .args(["powrprof.dll,SetSuspendState", "0,1,0"])
+                                .creation_flags(CREATE_NO_WINDOW)
                                 .spawn();
                         }
                         "signout" => {
                             let _ = std::process::Command::new("shutdown.exe")
                                 .arg("/l")
+                                .creation_flags(CREATE_NO_WINDOW)
                                 .spawn();
                         }
                         "restart" => {
                             let _ = std::process::Command::new("shutdown.exe")
                                 .args(["/r", "/t", "0"])
+                                .creation_flags(CREATE_NO_WINDOW)
                                 .spawn();
                         }
                         "shutdown" => {
                             let _ = std::process::Command::new("shutdown.exe")
                                 .args(["/s", "/t", "0"])
+                                .creation_flags(CREATE_NO_WINDOW)
                                 .spawn();
                         }
                         _ => {}

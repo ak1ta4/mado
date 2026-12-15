@@ -61,6 +61,7 @@ function sendShape(w, h) {
   // Tamaño final del desplegable (offset*, sin la transformación de su animación de entrada): con
   // getBoundingClientRect se medía encogido al abrir y la forma recortaba sus bordes en recto.
   if (S.pop) { const p = $('pop'); rects.push({ x: p.offsetLeft - 4, y: 0, width: p.offsetWidth + 8, height: p.offsetTop + p.offsetHeight + 6 }); }
+  if (S.powerPop) { const p = $('powerPop'); rects.push({ x: p.offsetLeft - 4, y: 0, width: p.offsetWidth + 8, height: p.offsetTop + p.offsetHeight + 6 }); }
   if (S.soundToast) { const t = $('soundToast'); rects.push({ x: t.offsetLeft, y: t.offsetTop, width: t.offsetWidth, height: t.offsetHeight }); }
   const k = JSON.stringify(rects);
   if (k !== lastShape) { lastShape = k; notch.shape(rects); }
@@ -86,8 +87,8 @@ function setOpen(open) {
   if (S.open === open) return;
   S.open = open;
   island.classList.toggle('open', open);
-  notch.panelOpen(open || !!S.pop);
-  if (open) closePop();
+  notch.panelOpen(open || !!S.pop || !!S.powerPop);
+  if (open) { closePop(); closePowerPop(); }
   if (!open) {
     if (S.editTodo) cancelEdit();
     stopTyping();
@@ -118,9 +119,10 @@ island.addEventListener('mouseleave', () => { S.hover = false; island.classList.
 document.addEventListener('mousedown', (e) => {
   if (S.open && !island.contains(e.target) && !S.typing && !anyDrag()) setOpen(false);
 }, true);
-notch.onCollapse(() => { closePop(); setOpen(false); });
+notch.onCollapse(() => { closePop(); closePowerPop(); setOpen(false); });
 document.addEventListener('mousedown', (e) => {
   if (S.pop && !e.target.closest('#pop, #barVol')) closePop();
+  if (S.powerPop && !e.target.closest('#powerPop, #barPower')) closePowerPop();
 }, true);
 compact.addEventListener('click', () => {
   setOpen(true);
@@ -752,34 +754,76 @@ function meter(label, pct, value, sub) {
   return `<div class="meter"><div class="m-row"><span class="m-label">${label}</span><span class="m-val">${value}</span></div>
     <div class="m-bar"><span style="width:${Math.max(0, Math.min(100, pct))}%"></span></div>${sub ? `<div class="m-sub">${sub}</div>` : ''}</div>`;
 }
+let statsBusy = false;
 async function loadStats() {
-  const s = await notch.stats();
-  if (S.view !== 'stats') return;
-  if (!s) {
-    $('stats').innerHTML = `<div class="empty">No conecto con el agente del home-dashboard (${esc((S.cfg && S.cfg.homeServer) || '')}).</div>`;
-    resize(); return;
+  if (statsBusy) return;
+  statsBusy = true;
+  try {
+    const s = await notch.stats();
+    if (S.view !== 'stats') return;
+    if (!s) {
+      $('stats').innerHTML = `<div class="empty">No conecto con el agente del home-dashboard (${esc((S.cfg && S.cfg.homeServer) || '')}).</div>`;
+      resize(); return;
+    }
+    const up = s.uptime || 0;
+    const g = s.gpu || {};
+    const host = $('stats');
+    const coresArr = s.cores || [];
+    const existingCores = host.querySelectorAll('.cores span');
+    const hasGpuVram = !!g.vramTotal;
+    const existingDisks = host.querySelectorAll('[data-disk-bar]');
+    const disks = (s.disks || []).slice(0, 3);
+
+    // Actualiza en sitio para que las barras animen con fluidez sin parpadeo
+    if (host.dataset.built === '1' && existingCores.length === coresArr.length && existingDisks.length === disks.length && !!host.querySelector('[data-vram-bar]') === hasGpuVram) {
+      const cpuBig = host.querySelector('.st-big');
+      if (cpuBig) cpuBig.innerHTML = `${Math.round(s.cpu)}<small>%</small>`;
+      coresArr.forEach((c, i) => { existingCores[i].style.height = `${Math.max(6, c)}%`; });
+
+      const setMeter = (sel, pct, val, sub) => {
+        const m = host.querySelector(sel); if (!m) return;
+        const bar = m.querySelector('.m-bar span'); if (bar) bar.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+        const vEl = m.querySelector('.m-val'); if (vEl) vEl.textContent = val;
+        const sEl = m.querySelector('.m-sub'); if (sEl && sub !== undefined) sEl.textContent = sub;
+      };
+      setMeter('[data-gpu-bar]', g.util || 0, `${g.util ?? '—'}%`, `${g.name || ''}${g.temp != null ? ` · ${g.temp} °C` : ''}`);
+      if (hasGpuVram) setMeter('[data-vram-bar]', (g.vramUsed / g.vramTotal) * 100, `${gb(g.vramUsed)} / ${gb(g.vramTotal)}`);
+      setMeter('[data-ram-bar]', (s.memUsed / s.memTotal) * 100, `${gb(s.memUsed)} / ${gb(s.memTotal)}`);
+      disks.forEach((d, i) => setMeter(`[data-disk-bar="${i}"]`, (d.used / d.total) * 100, `${Math.round(d.used)} / ${Math.round(d.total)} GB`));
+
+      const net = host.querySelector('.net');
+      if (net) net.innerHTML = `<span>↓ ${rate(s.down || 0)}</span><span>↑ ${rate(s.up || 0)}</span>`;
+      const top = host.querySelector('.st-top');
+      if (top) top.innerHTML = `<div class="st-h">Procesos</div>${(s.top || []).slice(0, 5).map((p) =>
+        `<div class="proc"><span>${esc(p.name)}</span><span>${p.cpu.toFixed(1)}%</span><span>${(p.mem / 1024).toFixed(1)} GB</span></div>`).join('')}`;
+      const foot = host.querySelector('.st-foot > span');
+      if (foot) foot.textContent = `${s.host || ''} · ${s.ip || ''} · encendido ${Math.floor(up / 3600)} h ${Math.floor((up % 3600) / 60)} min · ${s.procs || 0} procesos`;
+      return;
+    }
+
+    const cores = coresArr.map((c) => `<span style="height:${Math.max(6, c)}%"></span>`).join('');
+    host.dataset.built = '1';
+    host.innerHTML = `
+      <div class="card st-cpu"><div class="st-big">${Math.round(s.cpu)}<small>%</small></div><div class="st-name">CPU · ${esc(s.threads)} hilos</div><div class="cores">${cores}</div></div>
+      <div class="card st-col">
+        <div data-gpu-bar>${meter('GPU', g.util || 0, `${g.util ?? '—'}%`, `${esc(g.name || '')}${g.temp != null ? ` · ${g.temp} °C` : ''}`)}</div>
+        ${hasGpuVram ? `<div data-vram-bar>${meter('VRAM', (g.vramUsed / g.vramTotal) * 100, `${gb(g.vramUsed)} / ${gb(g.vramTotal)}`)}</div>` : ''}
+        <div data-ram-bar>${meter('RAM', (s.memUsed / s.memTotal) * 100, `${gb(s.memUsed)} / ${gb(s.memTotal)}`)}</div>
+      </div>
+      <div class="card st-col">
+        <div class="net"><span>↓ ${rate(s.down || 0)}</span><span>↑ ${rate(s.up || 0)}</span></div>
+        ${disks.map((d, i) => `<div data-disk-bar="${i}">${meter(esc(d.name), (d.used / d.total) * 100, `${Math.round(d.used)} / ${Math.round(d.total)} GB`)}</div>`).join('')}
+      </div>
+      <div class="card st-top"><div class="st-h">Procesos</div>${(s.top || []).slice(0, 5).map((p) =>
+        `<div class="proc"><span>${esc(p.name)}</span><span>${p.cpu.toFixed(1)}%</span><span>${(p.mem / 1024).toFixed(1)} GB</span></div>`).join('')}</div>
+      <div class="st-foot"><span>${esc(s.host)} · ${esc(s.ip || '')} · encendido ${Math.floor(up / 3600)} h ${Math.floor((up % 3600) / 60)} min · ${esc(s.procs)} procesos</span>
+        <button class="chip" id="openHome">Dashboard ${icon('ext')}</button></div>`;
+    resize();
+  } finally {
+    statsBusy = false;
   }
-  const up = s.uptime || 0;
-  const cores = (s.cores || []).map((c) => `<span style="height:${Math.max(6, c)}%"></span>`).join('');
-  const g = s.gpu || {};
-  $('stats').innerHTML = `
-    <div class="card st-cpu"><div class="st-big">${Math.round(s.cpu)}<small>%</small></div><div class="st-name">CPU · ${esc(s.threads)} hilos</div><div class="cores">${cores}</div></div>
-    <div class="card st-col">
-      ${meter('GPU', g.util || 0, `${g.util ?? '—'}%`, `${esc(g.name || '')}${g.temp != null ? ` · ${g.temp} °C` : ''}`)}
-      ${g.vramTotal ? meter('VRAM', (g.vramUsed / g.vramTotal) * 100, `${gb(g.vramUsed)} / ${gb(g.vramTotal)}`) : ''}
-      ${meter('RAM', (s.memUsed / s.memTotal) * 100, `${gb(s.memUsed)} / ${gb(s.memTotal)}`)}
-    </div>
-    <div class="card st-col">
-      <div class="net"><span>↓ ${rate(s.down || 0)}</span><span>↑ ${rate(s.up || 0)}</span></div>
-      ${(s.disks || []).slice(0, 3).map((d) => meter(esc(d.name), (d.used / d.total) * 100, `${Math.round(d.used)} / ${Math.round(d.total)} GB`)).join('')}
-    </div>
-    <div class="card st-top"><div class="st-h">Procesos</div>${(s.top || []).slice(0, 5).map((p) =>
-      `<div class="proc"><span>${esc(p.name)}</span><span>${p.cpu.toFixed(1)}%</span><span>${(p.mem / 1024).toFixed(1)} GB</span></div>`).join('')}</div>
-    <div class="st-foot"><span>${esc(s.host)} · ${esc(s.ip || '')} · encendido ${Math.floor(up / 3600)} h ${Math.floor((up % 3600) / 60)} min · ${esc(s.procs)} procesos</span>
-      <button class="chip" id="openHome">Dashboard ${icon('ext')}</button></div>`;
-  resize();
 }
-setInterval(() => { if (S.open && S.view === 'stats') loadStats(); }, 2000);
+setInterval(() => { if (S.open && S.view === 'stats') loadStats(); }, 1000);
 
 // ============ Bandeja del sistema ============
 function trayLabel(t) {
@@ -991,7 +1035,7 @@ function renderBarStats() {
   scheduleFit();
 }
 async function pollBarStats() { barStats = await notch.stats(); renderBarStats(); }
-setInterval(pollBarStats, 3000);
+setInterval(pollBarStats, 1500);
 
 // ---- Consumo de Gemini (Antigravity) y batería del ratón ----
 function agoTxt(ms) {
@@ -1126,6 +1170,35 @@ function showSoundToast(title, device) {
     sendShape(shapeW || 150, shapeH || NOTCH_H);
   }, 2400);
 }
+
+// ============ Desplegable rápido de energía (arriba a la izquierda) ============
+S.powerPop = false;
+function openPowerPop() {
+  if (S.open) setOpen(false);
+  closePop();
+  S.powerPop = true;
+  $('barPower').classList.add('on');
+  const el = $('powerPop');
+  el.innerHTML = `<div class="pop-title">Energía</div>
+    <button class="pop-dev" data-power="lock">${icon('lock')}<span>Bloquear</span></button>
+    <button class="pop-dev" data-power="sleep">${icon('moon')}<span>Suspender</span></button>
+    <button class="pop-dev" data-power="signout">${icon('out')}<span>Cerrar sesión</span></button>
+    <div class="pop-sep"></div>
+    <button class="pop-dev danger" data-power="restart">${icon('restart')}<span>Reiniciar</span></button>
+    <button class="pop-dev danger" data-power="shutdown">${icon('power')}<span>Apagar</span></button>`;
+  el.hidden = false;
+  notch.panelOpen(true);
+  requestAnimationFrame(() => { lastShape = ''; sendShape(shapeW || 150, shapeH || NOTCH_H); });
+}
+function closePowerPop() {
+  if (!S.powerPop) return;
+  S.powerPop = false;
+  $('barPower').classList.remove('on');
+  $('powerPop').hidden = true;
+  notch.panelOpen(S.open || !!S.pop);
+  lastShape = ''; sendShape(shapeW || 150, shapeH || NOTCH_H);
+}
+$('barPower').onclick = (e) => { e.stopPropagation(); if (S.powerPop) closePowerPop(); else openPowerPop(); };
 
 // ============ Desplegable de audio ============
 S.devices = []; S.sessions = []; S.pop = null;
@@ -1274,7 +1347,7 @@ document.addEventListener('click', async (e) => {
       setTimeout(() => { b.classList.remove('confirm'); span.textContent = orig; }, 3000);
       return;
     }
-    notch.power(d.power); setOpen(false);
+    notch.power(d.power); closePowerPop(); setOpen(false);
   }
 });
 

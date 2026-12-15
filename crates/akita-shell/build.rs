@@ -5,8 +5,8 @@ fn main() {
     if std::env::var_os("CARGO_CFG_WINDOWS").is_some() {
         let mut res = winresource::WindowsResource::new();
         res.set_icon("assets/akita-shell.ico");
-        res.set("ProductName", "Akita Shell");
-        res.set("FileDescription", "Akita Shell — Native Windows 11 Desktop Shell");
+        res.set("ProductName", "Akita");
+        res.set("FileDescription", "Akita");
         if let Err(err) = res.compile() {
             println!("cargo:warning=winresource failed to embed icon: {err}");
         }

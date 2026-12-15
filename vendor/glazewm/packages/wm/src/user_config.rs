@@ -198,6 +198,25 @@ impl UserConfig {
           }),
           ..WindowMatchConfig::default()
         },
+        WindowMatchConfig {
+          window_process: Some(MatchType::Equals {
+            // BlueStacks 5 main emulator player.
+            equals: "HD-Player".to_string(),
+          }),
+          ..WindowMatchConfig::default()
+        },
+        WindowMatchConfig {
+          window_process: Some(MatchType::Equals {
+            equals: "HD-MultiInstanceManager".to_string(),
+          }),
+          ..WindowMatchConfig::default()
+        },
+        WindowMatchConfig {
+          window_process: Some(MatchType::Regex {
+            regex: "(?i)BlueStacks".to_string(),
+          }),
+          ..WindowMatchConfig::default()
+        },
       ],
       on: vec![WindowRuleEvent::Manage],
       run_once: true,
