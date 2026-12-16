@@ -19,6 +19,7 @@
       <button class="bar-btn bar-stats" id="barStats" data-open-view="stats" title="Sistema"></button>
       <button class="bar-btn" id="barNet" data-open-view="stats" title="Red"></button>
       <button class="bar-btn bar-usage bar-gemini" id="barGemini" data-open-view="ai" hidden></button>
+      <button class="bar-btn bar-usage bar-opencode" id="barOpencode" data-open-view="ai" hidden></button>
       <div class="bar-btn bar-mouse" id="barMouse" hidden></div>
       <div class="bar-btn bar-mouse bar-kbd" id="barKbd" hidden></div>
       <div class="bar-tray" id="barTray"></div>
@@ -159,8 +160,9 @@
         <div class="tray-hint">Clic: abrir · doble clic · clic derecho: menú de la app · <b>chincheta</b>: fijar el icono en la barra · <a href="#" id="trayRescan">¿Falta alguno? Actualizar</a></div>
       </section>
 
-      <!-- IA Local -->
+      <!-- IA Local y Cuotas -->
       <section class="view" data-name="ai">
+        <div class="ai-quotas" id="aiQuotas" hidden></div>
         <div class="lai" id="localAi"></div>
       </section>
 

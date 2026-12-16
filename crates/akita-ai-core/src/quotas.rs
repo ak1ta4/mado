@@ -340,6 +340,103 @@ pub fn parse_codex_usage(json: &str) -> Result<ProviderQuota, QuotaParseError> {
     })
 }
 
+/// Parses `OpenCode` Go plan usage JSON (`GET https://opencode.ai/zen/go/v1/usage`)
+/// containing its three windows: `rolling5h`, `weekly`, and `monthly`.
+pub fn parse_opencode_go_usage(json: &str) -> Result<ProviderQuota, QuotaParseError> {
+    let value: Value = serde_json::from_str(json)?;
+    let root = value.get("usage").unwrap_or(&value);
+    if !root.is_object() {
+        return Err(QuotaParseError::UnsupportedShape("opencode-go"));
+    }
+
+    let specs: &[(&[&str], &str)] = &[
+        (&["rolling5h", "rolling_5h", "fiveHour", "five_hour", "5h"], "5h"),
+        (&["weekly", "week", "sevenDay", "seven_day", "7d"], "7d"),
+        (&["monthly", "month", "thirtyDay", "thirty_day", "30d"], "30d"),
+    ];
+
+    let mut windows = Vec::new();
+    let now = Utc::now();
+
+    for (keys, label) in specs {
+        let Some(node) = keys.iter().find_map(|k| root.get(*k)).filter(|v| v.is_object()) else {
+            continue;
+        };
+
+        let used_percent = extract_f64(
+            node,
+            &[
+                "usagePercent",
+                "usage_percent",
+                "usedPercent",
+                "used_percent",
+                "utilization",
+                "percent",
+            ],
+        )
+        .or_else(|| {
+            let used = extract_f64(node, &["usageDollars", "usage_dollars", "usedDollars", "used"])?;
+            let limit =
+                extract_f64(node, &["limitDollars", "limit_dollars", "maxDollars", "limit"])?;
+            if limit > 0.0 {
+                Some((used / limit) * 100.0)
+            } else {
+                None
+            }
+        });
+
+        let Some(pct) = used_percent else {
+            continue;
+        };
+
+        let resets_at = extract_f64(
+            node,
+            &["resetInSec", "reset_in_sec", "resetInSeconds", "reset_in_seconds"],
+        )
+        .and_then(|secs| {
+            if secs.is_finite() && secs >= 0.0 {
+                let s = secs.round() as i64;
+                Some(now + chrono::Duration::seconds(s))
+            } else {
+                None
+            }
+        })
+        .or_else(|| {
+            ["resetsAt", "resetAt", "resets_at", "reset_at"]
+                .iter()
+                .find_map(|k| node.get(*k).and_then(Value::as_str))
+                .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+                .map(|dt| dt.with_timezone(&Utc))
+        });
+
+        #[allow(clippy::cast_possible_truncation)]
+        windows.push(QuotaWindow {
+            label: (*label).to_owned(),
+            used_percent: pct.clamp(0.0, 100.0) as f32,
+            resets_at,
+        });
+    }
+
+    if windows.is_empty() {
+        return Err(QuotaParseError::UnsupportedShape("opencode-go"));
+    }
+
+    Ok(ProviderQuota {
+        provider: "OpenCode Go".to_owned(),
+        windows,
+        status_note: None,
+    })
+}
+
+fn extract_f64(node: &Value, keys: &[&str]) -> Option<f64> {
+    keys.iter()
+        .find_map(|k| node.get(*k))
+        .and_then(|v| {
+            v.as_f64()
+                .or_else(|| v.as_str().and_then(|s| s.trim_end_matches('%').parse::<f64>().ok()))
+        })
+}
+
 fn normalize_provider_name(raw: &str) -> String {
     match raw.trim().to_ascii_lowercase().as_str() {
         "opencode" => "OpenCode".to_owned(),
@@ -575,5 +672,37 @@ mod tests {
             status_note: None,
         };
         assert_eq!(compact_bar_label(&q), "--");
+    }
+
+    #[test]
+    fn parses_opencode_go_three_windows() {
+        let raw = r#"{
+            "rolling5h": {
+                "usageDollars": 2.34,
+                "limitDollars": 12.0,
+                "usagePercent": 19.5,
+                "resetInSec": 7200
+            },
+            "weekly": {
+                "usageDollars": 9.0,
+                "limitDollars": 30.0,
+                "resetInSec": 345600
+            },
+            "monthly": {
+                "usagePercent": 42.0,
+                "resetsAt": "2027-01-01T00:00:00Z"
+            }
+        }"#;
+        let q = parse_opencode_go_usage(raw).expect("opencode go usage");
+        assert_eq!(q.provider, "OpenCode Go");
+        assert_eq!(q.windows.len(), 3);
+        assert_eq!(q.windows[0].label, "5h");
+        assert!((q.windows[0].used_percent - 19.5).abs() < 0.01);
+        assert!(q.windows[0].resets_at.is_some());
+        assert_eq!(q.windows[1].label, "7d");
+        assert!((q.windows[1].used_percent - 30.0).abs() < 0.01);
+        assert_eq!(q.windows[2].label, "30d");
+        assert!((q.windows[2].used_percent - 42.0).abs() < 0.01);
+        assert!(q.windows[2].resets_at.is_some());
     }
 }

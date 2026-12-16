@@ -1,16 +1,21 @@
 //! Quota collection from local CLI tools, history files, and cache.
 
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
-use akita_ai_core::quotas::{parse_antigravity_usage, parse_claude_usage, parse_codex_usage};
+use akita_ai_core::quotas::{
+    parse_antigravity_usage, parse_claude_usage, parse_codex_usage, parse_opencode_go_usage,
+};
 use akita_core::state::{AiQuotaSummary, ProviderQuota};
 use chrono::Utc;
+use serde_json::Value;
 use tracing::{debug, warn};
 
 #[cfg(windows)]
@@ -114,6 +119,173 @@ pub fn fetch_antigravity_quota() -> ProviderQuota {
         windows: Vec::new(),
         status_note: Some("unavailable".to_owned()),
     }
+}
+
+const OPENCODE_GO_USAGE_URL: &str = "https://opencode.ai/zen/go/v1/usage";
+const OPENCODE_POLL_INTERVAL: Duration = Duration::from_secs(180);
+
+fn is_valid_api_key(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.len() < 8 {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    !matches!(lower.as_str(), "no-key" | "none" | "local" | "placeholder" | "changeme")
+        && !trimmed.chars().any(char::is_control)
+}
+
+fn extract_opencode_key_from_auth_json(raw: &str) -> Option<String> {
+    let val: Value = serde_json::from_str(raw).ok()?;
+    let obj = val.as_object()?;
+    for section in ["opencode-go", "opencode", "opencode-zen", "go"] {
+        if let Some(entry) = obj.get(section) {
+            if let Some(s) = entry.as_str()
+                && is_valid_api_key(s)
+            {
+                return Some(s.trim().to_owned());
+            }
+            if let Some(sub) = entry.as_object() {
+                for field in ["key", "apiKey", "api_key", "token", "access"] {
+                    if let Some(s) = sub.get(field).and_then(Value::as_str)
+                        && is_valid_api_key(s)
+                    {
+                        return Some(s.trim().to_owned());
+                    }
+                }
+            }
+        }
+    }
+    for field in ["apiKey", "api_key", "key"] {
+        if let Some(s) = obj.get(field).and_then(Value::as_str)
+            && is_valid_api_key(s)
+        {
+            return Some(s.trim().to_owned());
+        }
+    }
+    None
+}
+
+fn extract_opencode_key_from_config_json(raw: &str) -> Option<String> {
+    let val: Value = serde_json::from_str(raw).ok()?;
+    let providers = val.get("provider")?.as_object()?;
+    for name in ["opencode-go", "opencode", "opencode-zen"] {
+        if let Some(s) = providers
+            .get(name)
+            .and_then(|p| p.get("options"))
+            .and_then(|o| o.get("apiKey").or_else(|| o.get("api_key")))
+            .and_then(Value::as_str)
+            && is_valid_api_key(s)
+        {
+            return Some(s.trim().to_owned());
+        }
+    }
+    None
+}
+
+/// Resolves the `OpenCode` Go API key from `OPENCODE_API_KEY` / `OPENCODE_GO_API_KEY`
+/// or local `OpenCode` credential/config files without logging or exposing the secret.
+fn read_opencode_api_key() -> Option<String> {
+    for env_name in ["OPENCODE_API_KEY", "OPENCODE_GO_API_KEY"] {
+        if let Ok(val) = std::env::var(env_name)
+            && is_valid_api_key(&val)
+        {
+            return Some(val.trim().to_owned());
+        }
+    }
+
+    let mut auth_paths = Vec::new();
+    let mut config_paths = Vec::new();
+    if let Some(home) = dirs::home_dir() {
+        auth_paths.push(home.join(".local").join("share").join("opencode").join("auth.json"));
+        auth_paths.push(home.join(".opencode").join("auth.json"));
+        config_paths.push(home.join(".config").join("opencode").join("opencode.json"));
+    }
+    if let Some(appdata) = dirs::config_dir() {
+        auth_paths.push(appdata.join("opencode").join("auth.json"));
+        config_paths.push(appdata.join("opencode").join("opencode.json"));
+    }
+    if let Some(local) = dirs::data_local_dir() {
+        auth_paths.push(local.join("opencode").join("auth.json"));
+    }
+
+    for path in auth_paths {
+        if let Ok(content) = fs::read_to_string(&path)
+            && let Some(key) = extract_opencode_key_from_auth_json(&content)
+        {
+            return Some(key);
+        }
+    }
+    for path in config_paths {
+        if let Ok(content) = fs::read_to_string(&path)
+            && let Some(key) = extract_opencode_key_from_config_json(&content)
+        {
+            return Some(key);
+        }
+    }
+    None
+}
+
+/// Fetches `OpenCode` Go quota (`rolling5h`, `weekly`, `monthly`) with a 3-minute
+/// in-memory cooldown and disk cache fallback.
+///
+/// Fails silently (`None`) if no API key is configured or network is unavailable,
+/// and passes the bearer token via `curl` stdin config (`-K -`) so the secret never
+/// appears in process arguments or logs.
+pub fn fetch_opencode_go_quota() -> Option<ProviderQuota> {
+    type CacheEntry = (Instant, Option<ProviderQuota>);
+    static CACHE: OnceLock<Mutex<Option<CacheEntry>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(None));
+
+    if let Ok(guard) = cache.lock()
+        && let Some((ts, cached)) = guard.as_ref()
+        && ts.elapsed() < OPENCODE_POLL_INTERVAL
+    {
+        return cached.clone();
+    }
+
+    let Some(api_key) = read_opencode_api_key() else {
+        if let Ok(mut guard) = cache.lock() {
+            *guard = Some((Instant::now(), None));
+        }
+        return None;
+    };
+
+    let mut cmd = Command::new("curl.exe");
+    cmd.args(["-sSL", "--max-time", "6", "-K", "-", OPENCODE_GO_USAGE_URL])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+
+    let fetched = cmd.spawn().ok().and_then(|mut child| {
+        if let Some(mut stdin) = child.stdin.take() {
+            let escaped = api_key.replace('\\', "\\\\").replace('"', "\\\"");
+            let _ = writeln!(stdin, "header = \"Authorization: Bearer {escaped}\"");
+            let _ = writeln!(stdin, "header = \"Accept: application/json\"");
+        }
+        let output = child.wait_with_output().ok()?;
+        if !output.status.success() || output.stdout.is_empty() {
+            return None;
+        }
+        let body = String::from_utf8_lossy(&output.stdout);
+        parse_opencode_go_usage(&body).ok()
+    });
+
+    let result = if let Some(quota) = fetched {
+        update_cached_provider(&quota);
+        Some(quota)
+    } else {
+        load_cached_provider("OpenCode Go").map(|cached| ProviderQuota {
+            status_note: Some("cached".to_owned()),
+            ..cached
+        })
+    };
+
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some((Instant::now(), result.clone()));
+    }
+    result
 }
 
 /// Reads the newest Claude `plan-usage-history.json` from `%APPDATA%\Claude-Data\*`
@@ -289,5 +461,23 @@ mod tests {
         assert_eq!(found, file_b);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extracts_opencode_api_key_and_rejects_placeholders() {
+        let auth = r#"{"opencode-go":{"type":"api","key":"sk-oc-test-12345678"}}"#;
+        assert_eq!(
+            extract_opencode_key_from_auth_json(auth).as_deref(),
+            Some("sk-oc-test-12345678")
+        );
+
+        let cfg = r#"{"provider":{"opencode":{"options":{"apiKey":"sk-oc-cfg-87654321"}}}}"#;
+        assert_eq!(
+            extract_opencode_key_from_config_json(cfg).as_deref(),
+            Some("sk-oc-cfg-87654321")
+        );
+
+        let placeholder = r#"{"opencode-go":{"key":"no-key"}}"#;
+        assert!(extract_opencode_key_from_auth_json(placeholder).is_none());
     }
 }

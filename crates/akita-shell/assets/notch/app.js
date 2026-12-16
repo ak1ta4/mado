@@ -105,7 +105,7 @@ function setView(v) {
   if (v === 'tasks') loadTodos();
   if (v === 'stats') loadStats();
   if (v === 'lang') renderLayouts();
-  if (v === 'ai') pollLocalAi();
+  if (v === 'ai') { if (lastExtras) renderAiQuotasPanel(lastExtras); pollLocalAi(); }
   if (v === 'search') { LS.focused = false; lsInput.value = ''; LS.sel = 0; LS.files = []; LS.fileQ = ''; lsLoadIndex(); renderLS(); startTyping(lsInput); }
   resize();
 }
@@ -1020,7 +1020,7 @@ function scheduleFit() { cancelAnimationFrame(fitRaf); fitRaf = requestAnimation
 function fitBar() {
   const right = document.querySelector('.bar-right');
   const trayItems = [...$('barTray').querySelectorAll('.bar-tray-item:not(.more-tray)')];
-  const steps = [$('barNet'), $('barStats'), $('barMediaTxt'), $('barGemini'), $('barMouse'), $('barKbd')];
+  const steps = [$('barNet'), $('barStats'), $('barMediaTxt'), $('barOpencode'), $('barGemini'), $('barMouse'), $('barKbd')].filter(Boolean);
   [...steps, ...trayItems].forEach((el) => el.classList.remove('fit-hidden'));
   const over = () => right.scrollWidth > right.clientWidth + 1;
   for (const el of steps) { if (!over()) return; el.classList.add('fit-hidden'); }
@@ -1042,7 +1042,8 @@ function renderBarStats() {
 async function pollBarStats() { barStats = await notch.stats(); renderBarStats(); }
 setInterval(pollBarStats, 1500);
 
-// ---- Consumo de Gemini (Antigravity) y batería del ratón ----
+// ---- Consumo de Gemini (Antigravity), OpenCode Go y baterías ----
+let lastExtras = null;
 function agoTxt(ms) {
   const m = Math.round(ms / 60000);
   if (m < 1) return 'ahora';
@@ -1050,37 +1051,111 @@ function agoTxt(ms) {
   const h = Math.round(m / 60);
   return h < 48 ? `hace ${h} h` : `hace ${Math.round(h / 24)} d`;
 }
-function renderBarExtras(x) {
+function fmtQuotaReset(ts, now) {
+  if (!ts) return '';
+  const r = new Date(ts);
+  const hm = r.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+  return r.toDateString() === new Date(now).toDateString()
+    ? hm
+    : `${r.toLocaleDateString('es-ES', { day: 'numeric', month: 'short' })} ${hm}`;
+}
+function renderAiQuotasPanel(x) {
+  const host = $('aiQuotas');
+  if (!host) return;
   const now = (x && x.now) || Date.now();
+  const lvl = (v) => (v >= 90 ? 'crit' : v >= 70 ? 'warn' : '');
+  const buildCard = (title, icoName, cls, live, ts, rows) => {
+    const valid = rows.filter((r) => r.w);
+    if (!valid.length) return '';
+    const items = valid.map(({ key, label, w }) => {
+      const old = !live && w.reset && now >= w.reset;
+      const used = old ? 0 : Math.round(w.used);
+      const left = old ? 100 : Math.round(w.left);
+      const resetTxt = old ? 'reiniciada' : (w.reset ? `reinicia ${fmtQuotaReset(w.reset, now)}` : '');
+      const stCls = old ? 'old' : lvl(used);
+      return `<div class="ai-q-row">
+        <div class="ai-q-meta">
+          <span class="ai-q-k">${esc(label)}</span>
+          <span class="ai-q-v ${stCls}">${used}% <small>· ${left}% libre</small></span>
+        </div>
+        <div class="ai-q-bar"><span class="${stCls}" style="width:${Math.max(0, Math.min(100, used))}%"></span></div>
+        ${resetTxt ? `<div class="ai-q-sub">${esc(resetTxt)}</div>` : ''}
+      </div>`;
+    }).join('');
+    const badge = !live && ts ? `<span class="ai-q-cache">caché · ${esc(agoTxt(now - ts))}</span>` : '';
+    return `<div class="ai-q-card ${cls}">
+      <div class="ai-q-head"><span class="ai-q-title">${icon(icoName)}<span>${esc(title)}</span></span>${badge}</div>
+      <div class="ai-q-rows">${items}</div>
+    </div>`;
+  };
+
+  const g = x && x.gemini;
+  const oc = x && x.opencode;
+  const cards = [];
+  if (g && (g.fh || g.wk)) {
+    cards.push(buildCard('Antigravity', 'gemini', 'gemini', g.live, g.t, [
+      { key: '5h', label: 'Sesión 5h', w: g.fh },
+      { key: '7d', label: 'Semana 7d', w: g.wk },
+    ]));
+  }
+  if (oc && (oc.fh || oc.wk || oc.mo)) {
+    cards.push(buildCard('OpenCode Go', 'opencode', 'opencode', oc.live, oc.t, [
+      { key: '5h', label: 'Rolling 5h', w: oc.fh },
+      { key: '7d', label: 'Semanal', w: oc.wk },
+      { key: '30d', label: 'Mensual', w: oc.mo },
+    ]));
+  }
+  const html = cards.filter(Boolean).join('');
+  host.hidden = !html;
+  host.innerHTML = html;
+  if (S.open && S.view === 'ai') resize();
+}
+function renderBarExtras(x) {
+  lastExtras = x;
+  const now = (x && x.now) || Date.now();
+  const lvl = (v) => (v >= 90 ? 'crit' : v >= 70 ? 'warn' : '');
   const g = x && x.gemini;
   const gb = $('barGemini');
   gb.hidden = !g || (!g.fh && !g.wk);
   if (!gb.hidden) {
-    const lvl = (v) => (v >= 90 ? 'crit' : v >= 70 ? 'warn' : '');
-    const fmtReset = (ts) => {
-      if (!ts) return '';
-      const r = new Date(ts);
-      const hm = r.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
-      return r.toDateString() === new Date(now).toDateString()
-        ? hm
-        : `${r.toLocaleDateString('es-ES', { day: 'numeric', month: 'short' })} ${hm}`;
-    };
     const fhOld = g.fh && !g.live && g.fh.reset && now >= g.fh.reset;
     const wkOld = g.wk && !g.live && g.wk.reset && now >= g.wk.reset;
     const parts = [];
     const lines = ['Consumo de Gemini (Antigravity)'];
     if (g.fh) {
       parts.push(`<span class="st ${fhOld ? 'old' : lvl(g.fh.used)}"><span class="k">5h</span>${fhOld ? '0%' : Math.round(g.fh.used) + '%'}</span>`);
-      lines.push(`Sesión (5 h): ${fhOld ? 'reiniciada' : `${g.fh.used}% usado (${g.fh.left}% restante)`}${g.fh.reset && !fhOld ? ` · reinicia ${fmtReset(g.fh.reset)}` : ''}`);
+      lines.push(`Sesión (5 h): ${fhOld ? 'reiniciada' : `${g.fh.used}% usado (${g.fh.left}% restante)`}${g.fh.reset && !fhOld ? ` · reinicia ${fmtQuotaReset(g.fh.reset, now)}` : ''}`);
     }
     if (g.wk) {
       parts.push(`<span class="st ${wkOld ? 'old' : lvl(g.wk.used)}"><span class="k">7d</span>${wkOld ? '0%' : Math.round(g.wk.used) + '%'}</span>`);
-      lines.push(`Semana (7 días): ${wkOld ? 'reiniciada' : `${g.wk.used}% usado (${g.wk.left}% restante)`}${g.wk.reset && !wkOld ? ` · reinicia ${fmtReset(g.wk.reset)}` : ''}`);
+      lines.push(`Semana (7 días): ${wkOld ? 'reiniciada' : `${g.wk.used}% usado (${g.wk.left}% restante)`}${g.wk.reset && !wkOld ? ` · reinicia ${fmtQuotaReset(g.wk.reset, now)}` : ''}`);
     }
     if (!g.live && g.t) lines.push(`Último dato en caché, ${agoTxt(now - g.t)}`);
     gb.innerHTML = `${icon('gemini')}${parts.join('')}`;
     gb.title = lines.join('\n');
   }
+  const oc = x && x.opencode;
+  const ocb = $('barOpencode');
+  if (ocb) {
+    ocb.hidden = !oc || (!oc.fh && !oc.wk && !oc.mo);
+    if (!ocb.hidden) {
+      const parts = [];
+      const lines = ['Consumo de OpenCode Go'];
+      const addWin = (tag, title, w) => {
+        if (!w) return;
+        const old = !oc.live && w.reset && now >= w.reset;
+        parts.push(`<span class="st ${old ? 'old' : lvl(w.used)}"><span class="k">${tag}</span>${old ? '0%' : Math.round(w.used) + '%'}</span>`);
+        lines.push(`${title}: ${old ? 'reiniciada' : `${w.used}% usado (${w.left}% restante)`}${w.reset && !old ? ` · reinicia ${fmtQuotaReset(w.reset, now)}` : ''}`);
+      };
+      addWin('5h', 'Rolling 5 h', oc.fh);
+      addWin('7d', 'Semanal', oc.wk);
+      addWin('30d', 'Mensual', oc.mo);
+      if (!oc.live && oc.t) lines.push(`Último dato en caché, ${agoTxt(now - oc.t)}`);
+      ocb.innerHTML = `${icon('opencode')}${parts.join('')}`;
+      ocb.title = lines.join('\n');
+    }
+  }
+  renderAiQuotasPanel(x);
   const mo = x && x.mouse;
   const mb = $('barMouse');
   // Synapse lo apunta cada ~2,5 min; si lleva más de 20 min sin dato, el ratón está apagado o desconectado

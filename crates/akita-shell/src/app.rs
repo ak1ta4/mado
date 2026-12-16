@@ -16,7 +16,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use akita_ai_runtime::quotas_collector::fetch_antigravity_quota;
+use akita_ai_runtime::quotas_collector::{fetch_antigravity_quota, fetch_opencode_go_quota};
 use akita_audio::{AudioManager, set_default_endpoint_all_roles};
 use akita_core::config::AkitaConfig;
 use akita_core::state::{AudioState, MediaState, ProviderQuota};
@@ -178,6 +178,7 @@ enum BgMessage {
     },
     Extras {
         gemini: ProviderQuota,
+        opencode: Option<ProviderQuota>,
         mouse: Option<MouseBatteryInfo>,
         keyboard: Option<KeyboardBatteryInfo>,
     },
@@ -208,6 +209,7 @@ struct ShellApp {
     last_win_exe: String,
     last_lang: String,
     last_gemini: Option<ProviderQuota>,
+    last_opencode: Option<ProviderQuota>,
     last_mouse: Option<MouseBatteryInfo>,
     last_keyboard: Option<KeyboardBatteryInfo>,
     bar_tray_pins: Vec<String>,
@@ -365,6 +367,7 @@ impl ShellApp {
             last_win_exe: String::new(),
             last_lang: "ES".to_owned(),
             last_gemini: None,
+            last_opencode: None,
             last_mouse: initial_mouse,
             last_keyboard: initial_keyboard,
             bar_tray_pins,
@@ -654,10 +657,12 @@ impl ShellApp {
                 }
                 BgMessage::Extras {
                     gemini,
+                    opencode,
                     mouse,
                     keyboard,
                 } => {
                     self.last_gemini = Some(gemini);
+                    self.last_opencode = opencode;
                     self.last_mouse = mouse;
                     self.last_keyboard = keyboard;
                     push_extras = true;
@@ -1324,6 +1329,33 @@ impl ShellApp {
             })
         });
 
+        let opencode = self.last_opencode.as_ref().map_or(Value::Null, |oc| {
+            let find_win = |needle: &str| {
+                oc.windows
+                    .iter()
+                    .find(|w| w.label.to_ascii_lowercase().contains(needle))
+                    .map(|w| {
+                        let used = f64::from(w.used_percent).clamp(0.0, 100.0);
+                        let left = (100.0 - used).clamp(0.0, 100.0);
+                        json!({
+                            "used": (used * 10.0).round() / 10.0,
+                            "left": (left * 10.0).round() / 10.0,
+                            "reset": w.resets_at.map(|dt| dt.timestamp_millis())
+                        })
+                    })
+            };
+            let fh = find_win("5h");
+            let wk = find_win("7d").or_else(|| find_win("week"));
+            let mo = find_win("30d").or_else(|| find_win("month"));
+            json!({
+                "fh": fh,
+                "wk": wk,
+                "mo": mo,
+                "t": chrono::Utc::now().timestamp_millis(),
+                "live": oc.status_note.as_deref() != Some("cached")
+            })
+        });
+
         let keyboard = self.last_keyboard.as_ref().map_or(Value::Null, |k| {
             json!({
                 "level": k.level,
@@ -1338,6 +1370,7 @@ impl ShellApp {
             "mouse": mouse,
             "keyboard": keyboard,
             "gemini": gemini,
+            "opencode": opencode,
             "now": chrono::Utc::now().timestamp_millis()
         })
     }
@@ -1781,11 +1814,13 @@ fn spawn_background_worker(
         // Fetch Antigravity Gemini quota + mouse/keyboard battery FIRST so the right bar
         // populates immediately without waiting for Start Menu / Steam indexing.
         let gemini = fetch_antigravity_quota();
+        let opencode = fetch_opencode_go_quota();
         let mouse = read_razer_mouse_battery();
         let keyboard = read_keyboard_battery();
         if tx
             .send(BgMessage::Extras {
                 gemini,
+                opencode,
                 mouse,
                 keyboard,
             })
@@ -1833,11 +1868,13 @@ fn spawn_background_worker(
             if secs_since_extras >= QUOTA_REFRESH_SECS {
                 secs_since_extras = 0;
                 let gemini = fetch_antigravity_quota();
+                let opencode = fetch_opencode_go_quota();
                 let mouse = read_razer_mouse_battery();
                 let keyboard = read_keyboard_battery();
                 if tx
                     .send(BgMessage::Extras {
                         gemini,
+                        opencode,
                         mouse,
                         keyboard,
                     })
