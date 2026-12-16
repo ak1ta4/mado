@@ -254,16 +254,28 @@ fn find_real_tray(proxy: HWND) -> HWND {
     }
 }
 
+fn is_windows_shell_overlay_foreground() -> bool {
+    // SAFETY: Queries the current foreground window and its owning executable stem.
+    let fg = unsafe { GetForegroundWindow() };
+    if fg.is_invalid() {
+        return false;
+    }
+    let stem = process_name_for_hwnd(fg);
+    stem.eq_ignore_ascii_case("StartMenuExperienceHost")
+        || stem.eq_ignore_ascii_case("SearchHost")
+        || stem.eq_ignore_ascii_case("ShellExperienceHost")
+}
+
 fn ensure_tray_zorder(proxy: HWND, real: HWND) {
-    // SAFETY: Queries top `Shell_TrayWnd` and only adjusts Z-order when actually out of order,
-    // avoiding 10Hz `SetWindowPos` churn that breaks Windows 11 auto-hide taskbar & Start Menu.
+    // SAFETY: Queries top `Shell_TrayWnd` and only adjusts Z-order when actually needed,
+    // avoiding 10Hz `SetWindowPos` churn while ensuring Explorer's taskbar always rises
+    // above Task Manager and tiled apps whenever Start Menu / Search is open.
     unsafe {
         let real_valid = !real.is_invalid() && IsWindow(real).as_bool();
         if real_valid {
-            // Ensure Explorer's real taskbar stays in the TOPMOST band so pressing the
-            // Windows key never pops the taskbar behind tiled/maximized applications.
             let ex_style = GetWindowLongW(real, GWL_EXSTYLE).cast_unsigned();
-            if (ex_style & WS_EX_TOPMOST.0) == 0 {
+            let shell_overlay_active = is_windows_shell_overlay_foreground();
+            if (ex_style & WS_EX_TOPMOST.0) == 0 || shell_overlay_active {
                 let _ = SetWindowPos(
                     real,
                     HWND_TOPMOST,
@@ -359,7 +371,7 @@ fn run_tray_proxy_loop() {
         st.real_tray.store(real.0 as isize, Ordering::Release);
         st.last_real.store(real.0 as isize, Ordering::Release);
         keep_on_top(hwnd);
-        let _ = SetTimer(hwnd, 1, 500, None);
+        let _ = SetTimer(hwnd, 1, 200, None);
         trigger_rescan();
 
         let mut msg = MSG::default();
