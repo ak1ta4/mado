@@ -1259,7 +1259,11 @@ function openPowerPop() {
   S.powerPop = true;
   $('barPower').classList.add('on');
   const el = $('powerPop');
-  el.innerHTML = `<div class="pop-title">Energía</div>
+  el.innerHTML = `<div class="pop-title">Mado</div>
+    <button class="pop-dev" data-power="restart-mado">${icon('restart')}<span>Reiniciar Mado</span></button>
+    <button class="pop-dev" data-power="reload-mado">${icon('gear')}<span>Recargar config</span></button>
+    <div class="pop-sep"></div>
+    <div class="pop-title">Energía</div>
     <button class="pop-dev" data-power="lock">${icon('lock')}<span>Bloquear</span></button>
     <button class="pop-dev" data-power="sleep">${icon('moon')}<span>Suspender</span></button>
     <button class="pop-dev" data-power="signout">${icon('out')}<span>Cerrar sesión</span></button>

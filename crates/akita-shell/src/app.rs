@@ -981,6 +981,15 @@ impl ShellApp {
                                 .creation_flags(CREATE_NO_WINDOW)
                                 .spawn();
                         }
+                        "restart-mado" => {
+                            self.restart_self();
+                        }
+                        "reload-mado" => {
+                            self.reload_config();
+                        }
+                        "exit-mado" => {
+                            self.quit();
+                        }
                         _ => {}
                     }
                 }

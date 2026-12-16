@@ -20,13 +20,14 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, keybd_event};
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW,
-    DestroyWindow, DispatchMessageW, FindWindowExW, GetCursorPos, GetForegroundWindow, GetMessageW,
-    GetWindowThreadProcessId, HICON, HWND_BROADCAST, HWND_TOPMOST, IsWindow, MSG, MSGFLT_ALLOW,
-    PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SMTO_ABORTIFHUNG,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageTimeoutW, SendNotifyMessageW,
-    SetForegroundWindow, SetTimer, SetWindowPos, TranslateMessage, WM_COPYDATA, WM_DESTROY,
-    WM_TIMER, WNDCLASSEXW, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_POPUP,
+    DestroyWindow, DispatchMessageW, FindWindowExW, GWL_EXSTYLE, GetCursorPos,
+    GetForegroundWindow, GetMessageW, GetWindowLongW, GetWindowThreadProcessId, HICON,
+    HWND_BROADCAST, HWND_TOPMOST, IsWindow, MSG, MSGFLT_ALLOW, PostMessageW, PostQuitMessage,
+    RegisterClassExW, RegisterWindowMessageW, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SendMessageTimeoutW, SendNotifyMessageW, SetForegroundWindow, SetTimer,
+    SetWindowPos, TranslateMessage, WM_COMMAND, WM_COPYDATA, WM_DESTROY, WM_DISPLAYCHANGE,
+    WM_SETTINGCHANGE, WM_SYSCOMMAND, WM_TIMER, WNDCLASSEXW, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{GUID, PWSTR, w};
 
@@ -253,19 +254,47 @@ fn find_real_tray(proxy: HWND) -> HWND {
     }
 }
 
-fn keep_on_top(proxy: HWND) {
-    // SAFETY: Keeps our hidden proxy window above Explorer's `Shell_TrayWnd` in Z-order.
+fn ensure_tray_zorder(proxy: HWND, real: HWND) {
+    // SAFETY: Queries top `Shell_TrayWnd` and only adjusts Z-order when actually out of order,
+    // avoiding 10Hz `SetWindowPos` churn that breaks Windows 11 auto-hide taskbar & Start Menu.
     unsafe {
-        let _ = SetWindowPos(
-            proxy,
-            HWND_TOPMOST,
-            0,
-            0,
-            0,
-            0,
-            SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE,
-        );
+        let real_valid = !real.is_invalid() && IsWindow(real).as_bool();
+        if real_valid {
+            // Ensure Explorer's real taskbar stays in the TOPMOST band so pressing the
+            // Windows key never pops the taskbar behind tiled/maximized applications.
+            let ex_style = GetWindowLongW(real, GWL_EXSTYLE).cast_unsigned();
+            if (ex_style & WS_EX_TOPMOST.0) == 0 {
+                let _ = SetWindowPos(
+                    real,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE,
+                );
+            }
+        }
+
+        let first = FindWindowExW(None, None, w!("Shell_TrayWnd"), None).unwrap_or_default();
+        if first != proxy {
+            let _ = SetWindowPos(
+                proxy,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE,
+            );
+        }
     }
+}
+
+fn keep_on_top(proxy: HWND) {
+    let real = shared()
+        .map_or_default(|st| HWND(st.real_tray.load(Ordering::Acquire) as *mut std::ffi::c_void));
+    ensure_tray_zorder(proxy, real);
 }
 
 fn trigger_rescan() {
@@ -330,7 +359,7 @@ fn run_tray_proxy_loop() {
         st.real_tray.store(real.0 as isize, Ordering::Release);
         st.last_real.store(real.0 as isize, Ordering::Release);
         keep_on_top(hwnd);
-        let _ = SetTimer(hwnd, 1, 100, None);
+        let _ = SetTimer(hwnd, 1, 500, None);
         trigger_rescan();
 
         let mut msg = MSG::default();
@@ -403,6 +432,9 @@ unsafe extern "system" fn tray_wnd_proc(
             unsafe { PostQuitMessage(0) };
             LRESULT(0)
         }
+        WM_COMMAND | WM_SYSCOMMAND | WM_SETTINGCHANGE | WM_DISPLAYCHANGE => {
+            forward_to_real(msg, wparam, lparam)
+        }
         m if (0x0400..0xC000).contains(&m) => forward_to_real(msg, wparam, lparam),
         // SAFETY: Standard fallback for unhandled messages.
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
@@ -417,16 +449,16 @@ fn on_tray_tick(proxy: HWND) {
     if let Ok(mut guard) = st.ticks.lock() {
         guard.0 = guard.0.saturating_add(1);
         let ticks = guard.0;
-        if ticks == 100 || ticks == 600 {
+        if ticks == 20 || ticks == 120 {
             should_rescan = true;
         }
-        if ticks.is_multiple_of(10) {
+        if ticks.is_multiple_of(2) {
             let cur = find_real_tray(proxy);
             let cur_raw = cur.0 as isize;
             let last_raw = st.last_real.load(Ordering::Acquire);
             if cur_raw != 0 && cur_raw != last_raw {
                 if last_raw != 0 {
-                    guard.1 = (ticks + 30).cast_signed();
+                    guard.1 = (ticks + 6).cast_signed();
                 }
                 st.last_real.store(cur_raw, Ordering::Release);
                 st.real_tray.store(cur_raw, Ordering::Release);
