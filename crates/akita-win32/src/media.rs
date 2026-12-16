@@ -1,7 +1,8 @@
 //! Windows Global System Media Transport Controls (GSMTC) client with
 //! Win32 window-title fallback for Spotify, `YouTube`, Twitch, and web/desktop players.
 
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use akita_core::state::MediaState;
 use windows::Media::Control::{
@@ -58,17 +59,38 @@ impl Drop for ComGuard {
     }
 }
 
+type MtaJob = Box<dyn FnOnce() + Send + 'static>;
+
+fn mta_worker_tx() -> &'static mpsc::Sender<MtaJob> {
+    static TX: OnceLock<mpsc::Sender<MtaJob>> = OnceLock::new();
+    TX.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<MtaJob>();
+        let _ = std::thread::Builder::new()
+            .name("mado-gsmtc-mta".to_owned())
+            .spawn(move || {
+                let _com = ComGuard::init_mta();
+                while let Ok(job) = rx.recv() {
+                    job();
+                }
+            });
+        tx
+    })
+}
+
 fn run_on_mta<T, F>(f: F) -> Result<T, Win32Error>
 where
     T: Send + 'static,
     F: FnOnce() -> Result<T, Win32Error> + Send + 'static,
 {
-    std::thread::spawn(move || {
-        let _com = ComGuard::init_mta()?;
-        f()
-    })
-    .join()
-    .map_err(|_| Win32Error::Message("GSMTC background thread panicked".to_owned()))?
+    let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+    mta_worker_tx()
+        .send(Box::new(move || {
+            let _ = reply_tx.send(f());
+        }))
+        .map_err(|_| Win32Error::Message("GSMTC worker thread unavailable".to_owned()))?;
+    reply_rx
+        .recv()
+        .map_err(|_| Win32Error::Message("GSMTC worker dropped reply".to_owned()))?
 }
 
 /// Client for querying and controlling Windows GSMTC media sessions, with

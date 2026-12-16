@@ -350,7 +350,7 @@ pub fn parse_opencode_go_usage(json: &str) -> Result<ProviderQuota, QuotaParseEr
     }
 
     let specs: &[(&[&str], &str)] = &[
-        (&["rolling5h", "rolling_5h", "fiveHour", "five_hour", "5h"], "5h"),
+        (&["rolling", "rolling5h", "rolling_5h", "fiveHour", "five_hour", "5h"], "5h"),
         (&["weekly", "week", "sevenDay", "seven_day", "7d"], "7d"),
         (&["monthly", "month", "thirtyDay", "thirty_day", "30d"], "30d"),
     ];
@@ -704,5 +704,16 @@ mod tests {
         assert_eq!(q.windows[2].label, "30d");
         assert!((q.windows[2].used_percent - 42.0).abs() < 0.01);
         assert!(q.windows[2].resets_at.is_some());
+
+        // Real OpenCode Go live response shape (`usage.rolling`, `usage.weekly`, `usage.monthly`).
+        let live_raw = r#"{"usage":{"rolling":{"status":"ok","percent":12,"resetsAt":"2026-12-16T05:57:35.245Z"},"weekly":{"status":"ok","percent":34,"resetsAt":"2026-12-21T00:00:00.000Z"},"monthly":{"status":"ok","percent":56,"resetsAt":"2027-01-16T00:27:06.000Z"}}}"#;
+        let q_live = parse_opencode_go_usage(live_raw).expect("live opencode go shape");
+        assert_eq!(q_live.windows.len(), 3);
+        assert_eq!(q_live.windows[0].label, "5h");
+        assert!((q_live.windows[0].used_percent - 12.0).abs() < 0.01);
+        assert_eq!(q_live.windows[1].label, "7d");
+        assert!((q_live.windows[1].used_percent - 34.0).abs() < 0.01);
+        assert_eq!(q_live.windows[2].label, "30d");
+        assert!((q_live.windows[2].used_percent - 56.0).abs() < 0.01);
     }
 }

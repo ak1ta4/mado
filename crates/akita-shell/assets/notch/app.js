@@ -828,7 +828,7 @@ async function loadStats() {
     statsBusy = false;
   }
 }
-setInterval(() => { if (S.open && S.view === 'stats') loadStats(); }, 1000);
+setInterval(() => { if (S.open && S.view === 'stats') loadStats(); }, 1500);
 
 // ============ Bandeja del sistema ============
 function trayLabel(t) {
@@ -1040,7 +1040,7 @@ function renderBarStats() {
   scheduleFit();
 }
 async function pollBarStats() { barStats = await notch.stats(); renderBarStats(); }
-setInterval(pollBarStats, 1500);
+setInterval(pollBarStats, 3000);
 
 // ---- Consumo de Gemini (Antigravity), OpenCode Go y baterías ----
 let lastExtras = null;
@@ -1452,7 +1452,6 @@ document.addEventListener('click', async (e) => {
   // No avisar al arrancar de recordatorios que ya pasaron.
   for (const t of S.todos) if (t.due && new Date(t.due).getTime() <= Date.now()) S.remindAlerted.add(`${t.id}|${t.due}`);
   renderTray(); renderBar(); pollBarStats(); pollLocalAi();
-  startViz();
   resize();
 })();
 

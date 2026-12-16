@@ -111,7 +111,7 @@ fn query_nvidia_gpu_stats() -> Option<Value> {
 
     if let Ok(guard) = cache.lock()
         && let Some((ts, val)) = guard.as_ref()
-        && ts.elapsed() < Duration::from_millis(1200)
+        && ts.elapsed() < Duration::from_millis(3000)
     {
         return Some(val.clone());
     }

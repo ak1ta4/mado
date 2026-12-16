@@ -182,8 +182,76 @@ fn extract_opencode_key_from_config_json(raw: &str) -> Option<String> {
     None
 }
 
-/// Resolves the `OpenCode` Go API key from `OPENCODE_API_KEY` / `OPENCODE_GO_API_KEY`
-/// or local `OpenCode` credential/config files without logging or exposing the secret.
+fn extract_opencode_key_from_export_json(raw: &str) -> Option<String> {
+    let val: Value = serde_json::from_str(raw).ok()?;
+    let items = val.as_array()?;
+    let mut fallback: Option<String> = None;
+    for item in items {
+        let integration = item
+            .get("integrationID")
+            .or_else(|| item.get("integrationId"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if !integration.contains("opencode") && integration != "go" {
+            continue;
+        }
+        let Some(v) = item.get("value").and_then(Value::as_object) else {
+            continue;
+        };
+        let token = ["access", "accessToken", "access_token", "apiKey", "key", "token"]
+            .iter()
+            .find_map(|k| v.get(*k).and_then(Value::as_str))
+            .filter(|s| is_valid_api_key(s))
+            .map(|s| s.trim().to_owned());
+        if let Some(tok) = token {
+            if item.get("active").and_then(Value::as_bool).unwrap_or(false) {
+                return Some(tok);
+            }
+            if fallback.is_none() {
+                fallback = Some(tok);
+            }
+        }
+    }
+    fallback
+}
+
+fn find_opencode_cli() -> PathBuf {
+    if let Some(local) = dirs::data_local_dir() {
+        let winget_links = local.join("Microsoft").join("WinGet").join("Links").join("opencode.exe");
+        if winget_links.is_file() {
+            return winget_links;
+        }
+    }
+    if let Some(home) = dirs::home_dir() {
+        let local_bin = home.join(".opencode").join("bin").join("opencode.exe");
+        if local_bin.is_file() {
+            return local_bin;
+        }
+    }
+    PathBuf::from("opencode")
+}
+
+fn read_opencode_key_from_cli_export() -> Option<String> {
+    let exe = find_opencode_cli();
+    let mut cmd = Command::new(exe);
+    cmd.args(["auth", "export"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+
+    let output = cmd.output().ok()?;
+    if !output.status.success() || output.stdout.is_empty() {
+        return None;
+    }
+    let raw = String::from_utf8_lossy(&output.stdout);
+    extract_opencode_key_from_export_json(&raw)
+}
+
+/// Resolves the `OpenCode` Go API key from `OPENCODE_API_KEY` / `OPENCODE_GO_API_KEY`,
+/// local `OpenCode` credential/config files, or `opencode auth export` without logging secrets.
 fn read_opencode_api_key() -> Option<String> {
     for env_name in ["OPENCODE_API_KEY", "OPENCODE_GO_API_KEY"] {
         if let Ok(val) = std::env::var(env_name)
@@ -222,7 +290,8 @@ fn read_opencode_api_key() -> Option<String> {
             return Some(key);
         }
     }
-    None
+
+    read_opencode_key_from_cli_export()
 }
 
 /// Fetches `OpenCode` Go quota (`rolling5h`, `weekly`, `monthly`) with a 3-minute
@@ -479,5 +548,11 @@ mod tests {
 
         let placeholder = r#"{"opencode-go":{"key":"no-key"}}"#;
         assert!(extract_opencode_key_from_auth_json(placeholder).is_none());
+
+        let exported = r#"[{"id":"1","integrationID":"opencode","active":true,"value":{"type":"oauth","access":"oc-live-access-token-123456"}}]"#;
+        assert_eq!(
+            extract_opencode_key_from_export_json(exported).as_deref(),
+            Some("oc-live-access-token-123456")
+        );
     }
 }
