@@ -11,7 +11,8 @@ pub fn toggle_pause(state: &mut WmState) {
   if !is_paused {
     state
       .pending_sync
-      .queue_container_to_redraw(state.root_container.clone());
+      .queue_container_to_redraw(state.root_container.clone())
+      .queue_all_effects_update();
   }
 
   state.emit_event(WmEvent::PauseChanged { is_paused });

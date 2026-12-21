@@ -44,7 +44,12 @@ pub fn handle_window_moved_or_resized(
     });
 
     // Handle windows that are actively being dragged.
-    if !state.is_paused && window.active_drag().is_some() {
+    // In Gaming Mode, only track active drags for floating windows so normal
+    // windows can be dragged/resized/maximized freely by Windows.
+    let allow_drag = !state.is_paused
+      && (!state.is_gaming_mode
+        || matches!(window.state(), WindowState::Floating(_)));
+    if allow_drag && window.active_drag().is_some() {
       let is_drag_end = {
         // On Windows, the drag operation has ended when
         // `is_interactive_end` is `true`. This corresponds to a
@@ -113,7 +118,7 @@ pub fn handle_window_moved_or_resized(
 
     // Detect whether the window is starting to be interactively moved or
     // resized by the user (e.g. via the window's drag handles).
-    let is_drag_start = !state.is_paused && {
+    let is_drag_start = allow_drag && {
       #[cfg(target_os = "windows")]
       {
         // Drag events can be valid for all window states apart from
@@ -191,6 +196,23 @@ pub fn handle_window_moved_or_resized(
       #[cfg(target_os = "windows")]
       update_drag_state(&window, &frame_position, state, config)?;
 
+      return Ok(());
+    }
+
+    if state.is_gaming_mode {
+      if let WindowState::Floating(_) = window.state() {
+        if let WindowContainer::NonTilingWindow(window) = window {
+          let nearest_monitor = state
+            .nearest_monitor(&window.native())
+            .context("No nearest monitor.")?;
+          update_floating_window_position(
+            &window,
+            frame_position,
+            &nearest_monitor,
+            state,
+          )?;
+        }
+      }
       return Ok(());
     }
 

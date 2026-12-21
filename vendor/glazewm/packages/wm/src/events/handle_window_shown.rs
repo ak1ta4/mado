@@ -22,7 +22,9 @@ pub fn handle_window_shown(
       && window.display_state() == DisplayState::Showing
     {
       window.set_display_state(DisplayState::Shown);
-    } else {
+    } else if !state.is_gaming_mode
+      || matches!(window.state(), wm_common::WindowState::Floating(_))
+    {
       state.pending_sync.queue_container_to_redraw(window);
     }
   } else if !state.ignored_windows.contains(&native_window) {

@@ -44,7 +44,12 @@ pub fn is_foreground_fullscreen(shell_hwnd: HWND) -> bool {
     let len = unsafe { GetClassNameW(fg, &mut class_buf) };
     if len > 0 {
         let class_name = String::from_utf16_lossy(&class_buf[..len as usize]);
-        if class_name == "Progman" || class_name == "WorkerW" {
+        if class_name == "Progman"
+            || class_name == "WorkerW"
+            || class_name == "Shell_TrayWnd"
+            || class_name == "Shell_SecondaryTrayWnd"
+            || class_name == "Windows.UI.Core.CoreWindow"
+        {
             return false;
         }
     }

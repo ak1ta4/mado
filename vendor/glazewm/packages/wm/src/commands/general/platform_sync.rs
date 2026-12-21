@@ -25,7 +25,7 @@ pub fn platform_sync(
   let focused_container =
     state.focused_container().context("No focused container.")?;
 
-  if state.pending_sync.needs_focus_update() {
+  if state.pending_sync.needs_focus_update() && !state.is_gaming_mode {
     sync_focus(&focused_container, state)?;
   }
 
@@ -36,6 +36,7 @@ pub fn platform_sync(
   }
 
   if state.pending_sync.needs_cursor_jump()
+    && !state.is_gaming_mode
     && config.value.general.cursor_jump.enabled
   {
     jump_cursor(focused_container.clone(), state, config)?;
@@ -208,6 +209,21 @@ fn redraw_containers(
   let monitors_by_hide_corner = state.monitors_by_hide_corner();
 
   for window in windows_to_update.iter().rev() {
+    if state.is_gaming_mode {
+      let is_floating = matches!(window.state(), WindowState::Floating(_));
+      if !is_floating {
+        // When unfloating a window in Gaming Mode, restore normal Z-order
+        // (remove TOPMOST) without re-tiling or repositioning it.
+        #[cfg(target_os = "windows")]
+        if windows_to_redraw.contains(window)
+          && matches!(window.prev_state(), Some(WindowState::Floating(_)))
+        {
+          let _ = window.native().set_z_order(&WindowZOrder::Normal);
+        }
+        continue;
+      }
+    }
+
     let should_bring_to_front = windows_to_bring_to_front.contains(window);
 
     let workspace =
@@ -421,10 +437,15 @@ fn reposition_window(
         window.native().restore(Some(&rect))?;
       }
 
-      let mut swp_flags = SWP_NOACTIVATE
-        | SWP_NOCOPYBITS
-        | SWP_NOSENDCHANGING
-        | SWP_ASYNCWINDOWPOS;
+      let is_taskmgr = window
+        .native_properties()
+        .process_name
+        .eq_ignore_ascii_case("Taskmgr");
+
+      let mut swp_flags = SWP_NOACTIVATE | SWP_NOCOPYBITS | SWP_ASYNCWINDOWPOS;
+      if !is_taskmgr {
+        swp_flags |= SWP_NOSENDCHANGING;
+      }
 
       match &window.state() {
         WindowState::Minimized => {

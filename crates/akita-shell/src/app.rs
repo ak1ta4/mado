@@ -47,15 +47,15 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
-    GWL_EXSTYLE, GWLP_USERDATA, GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowLongPtrW,
-    GetWindowTextW, GetWindowThreadProcessId, IDC_ARROW, KillTimer, LoadCursorW, LoadIconW,
-    MF_SEPARATOR, MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassExW, SW_SHOWNORMAL,
-    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow,
-    SetTimer, SetWindowLongPtrW, SetWindowPos, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY,
-    TPM_RETURNCMD, TrackPopupMenu, TranslateMessage, WM_APP, WM_DESTROY, WM_HOTKEY, WM_NCCREATE,
-    WM_NULL, WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
-    WS_VISIBLE,
+    AppendMenuW, ChangeWindowMessageFilterEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
+    DestroyMenu, DispatchMessageW, GWL_EXSTYLE, GWLP_USERDATA, GetCursorPos, GetForegroundWindow,
+    GetMessageW, GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId, IDC_ARROW, KillTimer,
+    LoadCursorW, LoadIconW, MF_SEPARATOR, MF_STRING, MSG, MSGFLT_ALLOW, PostMessageW,
+    PostQuitMessage, RegisterClassExW, SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos,
+    TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenu, TranslateMessage,
+    WM_APP, WM_DESTROY, WM_DISPLAYCHANGE, WM_HOTKEY, WM_NCCREATE, WM_NULL, WM_SETTINGCHANGE,
+    WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
 };
 use windows::core::{PCWSTR, PWSTR, w};
 use wry::dpi::{PhysicalPosition, PhysicalSize, Position, Size};
@@ -83,6 +83,8 @@ const WM_APP_BG_EVENT: u32 = WM_APP + 1;
 const WM_APP_TRAY: u32 = WM_APP + 2;
 const WM_APP_IPC: u32 = WM_APP + 3;
 const WM_APP_TRAY_UPDATE: u32 = WM_APP + 4;
+const WM_APP_APPBAR: u32 = WM_APP + 5;
+const ABN_POSCHANGED: usize = 1;
 
 const HOTKEY_LAUNCHER: i32 = 1;
 const HOTKEY_SOUNDSWITCH: i32 = 2;
@@ -203,6 +205,8 @@ struct ShellApp {
     prev_lbutton_down: bool,
     is_focusable: bool,
     is_fullscreen: bool,
+    gaming_mode: bool,
+    updating_app_bar: bool,
     last_audio: AudioState,
     last_media: MediaState,
     last_win_title: String,
@@ -222,13 +226,13 @@ struct ShellApp {
     prev_soundswitch_combo: bool,
     ask_hotkey_registered: bool,
     prev_ask_combo: bool,
-    _app_bar: Option<AppBarGuard>,
+    app_bar: Option<AppBarGuard>,
     _tray: Option<TrayIcon>,
     tray_capture: TrayCaptureGuard,
     hotkeys: GlobalHotkeyRegistry,
     gsmtc: GsmtcClient,
     local_ai: Arc<Mutex<LocalAiManager>>,
-    _embedded_glazewm: Option<EmbeddedGlazeWm>,
+    embedded_glazewm: Option<EmbeddedGlazeWm>,
     search_index: SearchIndex,
     bg_tx: Sender<BgMessage>,
     bg_rx: Receiver<BgMessage>,
@@ -254,7 +258,7 @@ impl ShellApp {
 
         // Register AppBar FIRST so Windows updates `rcWork` BEFORE embedded GlazeWM reads monitors.
         let app_bar = if config.app_bar {
-            match AppBarGuard::new(hwnd, reserved_bar_height) {
+            match AppBarGuard::new_with_callback(hwnd, reserved_bar_height, WM_APP_APPBAR) {
                 Ok(mut guard) => {
                     let (mx, my, mw, _) = monitor_rect;
                     guard.update_position((mx, my, mx + mw, my + reserved_bar_height));
@@ -361,6 +365,8 @@ impl ShellApp {
             prev_lbutton_down: false,
             is_focusable: false,
             is_fullscreen: false,
+            gaming_mode: false,
+            updating_app_bar: false,
             last_audio: initial_audio,
             last_media: MediaState::default(),
             last_win_title: String::new(),
@@ -380,13 +386,13 @@ impl ShellApp {
             prev_soundswitch_combo: false,
             ask_hotkey_registered,
             prev_ask_combo: false,
-            _app_bar: app_bar,
+            app_bar,
             _tray: tray,
             tray_capture,
             hotkeys,
             gsmtc,
             local_ai,
-            _embedded_glazewm: embedded_glazewm,
+            embedded_glazewm,
             search_index: SearchIndex::new(),
             bg_tx,
             bg_rx,
@@ -528,12 +534,50 @@ impl ShellApp {
         }
     }
 
+    fn reserved_bar_height(&self) -> i32 {
+        (self.config.app_bar_height.max(42) as f32 * self.dpi_scale).round() as i32
+    }
+
+    fn ensure_app_bar_position(&mut self) {
+        if self.updating_app_bar {
+            return;
+        }
+        self.updating_app_bar = true;
+        self.monitor_rect = primary_monitor_rect();
+        self.dpi_scale = get_window_dpi_scale(self.hwnd);
+        let reserved_bar_height = self.reserved_bar_height();
+        if let Some(app_bar) = self.app_bar.as_mut() {
+            let (mx, my, mw, _) = self.monitor_rect;
+            app_bar.ensure_registered_and_update((mx, my, mx + mw, my + reserved_bar_height));
+        }
+        self.updating_app_bar = false;
+    }
+
+    fn set_gaming_mode(&mut self, enabled: bool) {
+        self.gaming_mode = enabled;
+        // Keep AppBar registered and accurately committed so toggling Gaming Mode
+        // off and back on never leaves windows clipped underneath the top bar.
+        self.ensure_app_bar_position();
+        if let Some(wm) = self.embedded_glazewm.as_ref() {
+            wm.set_gaming_mode(enabled);
+        }
+        self.emit_js("gaming-mode", &Value::Bool(enabled));
+    }
+
     fn on_poll_timer(&mut self) {
         let fullscreen_now = !self.panel_open && is_foreground_fullscreen(self.hwnd);
         if fullscreen_now != self.is_fullscreen {
             self.is_fullscreen = fullscreen_now;
             let (mx, my, mw, mh) = self.monitor_rect;
             let _ = move_offscreen(self.hwnd, fullscreen_now, (mx, my, mw, mh));
+            if !fullscreen_now {
+                self.ensure_app_bar_position();
+                if !self.gaming_mode
+                    && let Some(wm) = self.embedded_glazewm.as_ref()
+                {
+                    wm.refresh_work_area();
+                }
+            }
         }
     }
 
@@ -1109,6 +1153,14 @@ impl ShellApp {
                     self.tray_capture.click(key, button);
                 }
             }
+            "gaming-mode-get" => {
+                self.resolve_js(env.id, &Value::Bool(self.gaming_mode));
+            }
+            "gaming-mode-toggle" => {
+                let next = !self.gaming_mode;
+                self.set_gaming_mode(next);
+                self.resolve_js(env.id, &Value::Bool(next));
+            }
             "theme-toggle" | "power-plan-set" | "ai-ask-select" | "ai-ask-reset" => {
                 self.resolve_js(env.id, &Value::Null);
             }
@@ -1676,6 +1728,16 @@ pub fn run(config: AkitaConfig) -> Result<(), String> {
 
     configure_transparent_overlay_window(hwnd);
 
+    // Allow Medium-IL Explorer shell notifications (tray clicks, AppBar callbacks,
+    // display/workarea changes) to reach our elevated High-IL window (UIPI).
+    // SAFETY: `hwnd` is a valid top-level window owned by the current thread.
+    unsafe {
+        let _ = ChangeWindowMessageFilterEx(hwnd, WM_APP_TRAY, MSGFLT_ALLOW, None);
+        let _ = ChangeWindowMessageFilterEx(hwnd, WM_APP_APPBAR, MSGFLT_ALLOW, None);
+        let _ = ChangeWindowMessageFilterEx(hwnd, WM_DISPLAYCHANGE, MSGFLT_ALLOW, None);
+        let _ = ChangeWindowMessageFilterEx(hwnd, WM_SETTINGCHANGE, MSGFLT_ALLOW, None);
+    }
+
     let (bg_tx, bg_rx) = mpsc::channel();
     let (ipc_tx, ipc_rx) = mpsc::channel();
     let shutdown_flag = Arc::new(AtomicBool::new(false));
@@ -1785,6 +1847,30 @@ unsafe extern "system" fn wnd_proc(
         }
         WM_APP_TRAY_UPDATE => {
             app.on_tray_update();
+            LRESULT(0)
+        }
+        WM_APP_APPBAR => {
+            if wparam.0 == ABN_POSCHANGED {
+                app.ensure_app_bar_position();
+                if !app.gaming_mode
+                    && let Some(wm) = app.embedded_glazewm.as_ref()
+                {
+                    wm.refresh_work_area();
+                }
+            }
+            LRESULT(0)
+        }
+        WM_DISPLAYCHANGE => {
+            app.ensure_app_bar_position();
+            if !app.is_fullscreen {
+                let (mx, my, mw, mh) = app.monitor_rect;
+                let _ = move_offscreen(app.hwnd, false, (mx, my, mw, mh));
+            }
+            if !app.gaming_mode
+                && let Some(wm) = app.embedded_glazewm.as_ref()
+            {
+                wm.refresh_work_area();
+            }
             LRESULT(0)
         }
         WM_APP_TRAY => {

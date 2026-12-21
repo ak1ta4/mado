@@ -87,9 +87,10 @@ impl WindowManager {
       PlatformEvent::Keybinding(keybinding_event) => {
         // Find the keybinding config that matches this keybinding.
         let commands = config
-          .active_keybinding_configs(
+          .active_keybinding_configs_for_mode(
             &self.state.binding_modes,
             self.state.is_paused,
+            self.state.is_gaming_mode,
           )
           .find(|kb_config| {
             kb_config.bindings.contains(&keybinding_event.0)
@@ -496,17 +497,29 @@ impl WindowManager {
           let floating_defaults =
             &config.value.window_behavior.state_defaults.floating;
           let centered = centered.unwrap_or(floating_defaults.centered);
+          let promoted = state.is_gaming_mode
+            && shown_on_top.is_none()
+            && !floating_defaults.shown_on_top;
+          let effective_shown_on_top =
+            shown_on_top.unwrap_or(if state.is_gaming_mode {
+              true
+            } else {
+              floating_defaults.shown_on_top
+            });
 
           let window = update_window_state(
             window.clone(),
             WindowState::Floating(FloatingStateConfig {
               centered,
-              shown_on_top: shown_on_top
-                .unwrap_or(floating_defaults.shown_on_top),
+              shown_on_top: effective_shown_on_top,
             }),
             state,
             config,
           )?;
+
+          if promoted {
+            state.gaming_promoted_floating.insert(window.id());
+          }
 
           // Allow size and position to be set if window has not previously
           // been manually placed.
@@ -650,25 +663,44 @@ impl WindowManager {
             &config.value.window_behavior.state_defaults.floating;
 
           let centered = centered.unwrap_or(floating_defaults.centered);
+          let promoted = state.is_gaming_mode
+            && shown_on_top.is_none()
+            && !floating_defaults.shown_on_top;
+          let effective_shown_on_top =
+            shown_on_top.unwrap_or(if state.is_gaming_mode {
+              true
+            } else {
+              floating_defaults.shown_on_top
+            });
           let target_state = WindowState::Floating(FloatingStateConfig {
             centered,
-            shown_on_top: shown_on_top
-              .unwrap_or(floating_defaults.shown_on_top),
+            shown_on_top: effective_shown_on_top,
           });
+
+          let next_state = window.toggled_state(target_state, config);
+          let becoming_floating =
+            matches!(next_state, WindowState::Floating(_));
 
           let window = update_window_state(
             window.clone(),
-            window.toggled_state(target_state, config),
+            next_state,
             state,
             config,
           )?;
 
-          if !window.has_custom_floating_placement() && centered {
-            set_window_position(
-              window,
-              &WindowPositionTarget::Centered,
-              state,
-            )?;
+          if becoming_floating {
+            if promoted {
+              state.gaming_promoted_floating.insert(window.id());
+            }
+            if !window.has_custom_floating_placement() && centered {
+              set_window_position(
+                window,
+                &WindowPositionTarget::Centered,
+                state,
+              )?;
+            }
+          } else {
+            state.gaming_promoted_floating.remove(&window.id());
           }
 
           Ok(())
@@ -774,6 +806,9 @@ impl WindowManager {
       InvokeCommand::WmReloadConfig => reload_config(state, config),
       InvokeCommand::WmTogglePause => {
         toggle_pause(state);
+        if !state.is_paused {
+          let _ = handle_display_settings_changed(state, config);
+        }
         Ok(())
       }
     }

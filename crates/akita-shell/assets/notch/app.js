@@ -1284,6 +1284,28 @@ function closePowerPop() {
 }
 $('barPower').onclick = (e) => { e.stopPropagation(); if (S.powerPop) closePowerPop(); else openPowerPop(); };
 
+// ============ Modo Gaming (arriba a la izquierda junto a energía) ============
+S.gamingMode = false;
+function renderGamingMode(on) {
+  S.gamingMode = !!on;
+  const btn = $('barGaming');
+  if (!btn) return;
+  btn.classList.toggle('on', S.gamingMode);
+  btn.setAttribute('aria-pressed', S.gamingMode ? 'true' : 'false');
+  btn.title = S.gamingMode
+    ? 'Modo Gaming activo (tiling pausado, ventanas flotantes activas) — clic para reactivar tiling'
+    : 'Modo Gaming: pausa el tiling automático (mantiene ventanas flotantes)';
+}
+if ($('barGaming')) {
+  $('barGaming').onclick = async (e) => {
+    e.stopPropagation();
+    const next = await notch.gamingModeToggle();
+    renderGamingMode(next);
+  };
+  notch.onGamingMode((on) => renderGamingMode(on));
+  notch.gamingModeGet().then((on) => renderGamingMode(on)).catch(() => {});
+}
+
 // ============ Desplegable de audio ============
 S.devices = []; S.sessions = []; S.pop = null;
 const sessIcons = new Map();

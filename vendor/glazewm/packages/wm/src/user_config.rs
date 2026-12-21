@@ -400,6 +400,21 @@ impl UserConfig {
     binding_modes: &[wm_common::BindingModeConfig],
     is_paused: bool,
   ) -> impl Iterator<Item = KeybindingConfig> {
+    self.active_keybinding_configs_for_mode(binding_modes, is_paused, false)
+  }
+
+  /// Keybinding configs that should be active for the current binding mode,
+  /// pause state, and Gaming Mode state.
+  ///
+  /// In Gaming Mode, tiling/navigation keybindings are released so games
+  /// receive unobstructed keyboard input, while floating window toggles
+  /// (`toggle-floating` / `set-floating`) and `wm-toggle-pause` remain active.
+  pub fn active_keybinding_configs_for_mode(
+    &self,
+    binding_modes: &[wm_common::BindingModeConfig],
+    is_paused: bool,
+    is_gaming_mode: bool,
+  ) -> impl Iterator<Item = KeybindingConfig> {
     let source_configs = if let Some(first_mode) = binding_modes.first() {
       &first_mode.keybindings
     } else {
@@ -411,6 +426,15 @@ impl UserConfig {
       if is_paused {
         kb.commands
           .contains(&wm_common::InvokeCommand::WmTogglePause)
+      } else if is_gaming_mode {
+        kb.commands.iter().any(|cmd| {
+          matches!(
+            cmd,
+            wm_common::InvokeCommand::WmTogglePause
+              | wm_common::InvokeCommand::ToggleFloating { .. }
+              | wm_common::InvokeCommand::SetFloating { .. }
+          )
+        })
       } else {
         true
       }

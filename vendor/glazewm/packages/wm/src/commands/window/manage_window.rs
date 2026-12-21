@@ -58,27 +58,38 @@ pub fn manage_window(
       managed_window: window.to_dto()?,
     });
 
-    // OS focus should be set to the newly added window in case it's not
-    // already focused.
-    state.pending_sync.queue_focus_change();
+    if state.is_gaming_mode {
+      // In Gaming Mode, never steal focus or re-tile existing windows;
+      // only position/apply floating windows (e.g. dialogs, overlays, set-floating rules).
+      if matches!(window.state(), WindowState::Floating(_)) {
+        state.pending_sync.queue_workspace_to_reorder(
+          window.workspace().context("No workspace.")?,
+        );
+        state.pending_sync.queue_container_to_redraw(window.into());
+      }
+    } else {
+      // OS focus should be set to the newly added window in case it's not
+      // already focused.
+      state.pending_sync.queue_focus_change();
 
-    // Normally, a `PlatformEvent::WindowFocused` event is what triggers
-    // focus effects and workspace reordering to be applied. However, when
-    // a window is first launched, this event can come before the
-    // window is managed, and so we need to force an update here.
-    state.pending_sync.queue_focused_effect_update();
-    state.pending_sync.queue_workspace_to_reorder(
-      window.workspace().context("No workspace.")?,
-    );
+      // Normally, a `PlatformEvent::WindowFocused` event is what triggers
+      // focus effects and workspace reordering to be applied. However, when
+      // a window is first launched, this event can come before the
+      // window is managed, and so we need to force an update here.
+      state.pending_sync.queue_focused_effect_update();
+      state.pending_sync.queue_workspace_to_reorder(
+        window.workspace().context("No workspace.")?,
+      );
 
-    // Sibling containers need to be redrawn if the window is tiling.
-    state.pending_sync.queue_container_to_redraw(
-      if window.state() == WindowState::Tiling {
-        window.parent().context("No parent.")?
-      } else {
-        window.into()
-      },
-    );
+      // Sibling containers need to be redrawn if the window is tiling.
+      state.pending_sync.queue_container_to_redraw(
+        if window.state() == WindowState::Tiling {
+          window.parent().context("No parent.")?
+        } else {
+          window.into()
+        },
+      );
+    }
   }
 
   Ok(())

@@ -769,11 +769,14 @@ input[type=range], input[type=range]::-webkit-slider-thumb, select, [data-tray],
 .sound-toast .st-dev { font-size: 12.5px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @keyframes toastIn { from { opacity: 0; transform: translateY(-6px) scale(.97); } to { opacity: 1; transform: none; } }
 
-/* Botón rápido de energía arriba a la izquierda + desplegable */
+/* Botón rápido de energía y Modo Gaming arriba a la izquierda + desplegable */
 .bar-power { flex: none; padding: 0 7px; color: var(--sub); }
+.bar-gaming { flex: none; padding: 0 7px; color: var(--sub); }
 .bar-label { flex: none; }
 .bar-power:hover, .bar-power.on { color: var(--red); }
-.bar-power i, .bar-power svg { width: 14px; height: 14px; display: block; }
+.bar-gaming:hover { color: var(--text); }
+.bar-gaming.on { color: var(--gold, #e5b567); background: rgba(229, 181, 103, .14); }
+.bar-power i, .bar-power svg, .bar-gaming i, .bar-gaming svg { width: 14px; height: 14px; display: block; }
 .power-pop { left: 12px; width: 224px; }
 .power-pop .pop-dev.danger:hover { background: rgba(234, 105, 98, .16); color: var(--red); }
 .power-pop .pop-dev.confirm { background: rgba(234, 105, 98, .25); color: var(--red); font-weight: 600; }

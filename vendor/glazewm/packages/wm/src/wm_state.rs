@@ -1,4 +1,4 @@
-use std::time::Instant;
+use std::{collections::HashSet, time::Instant};
 
 use anyhow::Context;
 use tokio::sync::mpsc::{self};
@@ -64,6 +64,12 @@ pub struct WmState {
   /// Whether the WM is paused.
   pub is_paused: bool,
 
+  /// Whether Gaming Mode is active (automatic tiling suspended, floating windows enabled).
+  pub is_gaming_mode: bool,
+
+  /// Windows whose floating `shown_on_top` was promoted automatically while Gaming Mode was active.
+  pub gaming_promoted_floating: HashSet<Uuid>,
+
   /// Whether the OS focused window is the same as the WM focused window.
   pub is_focus_synced: bool,
 
@@ -93,6 +99,8 @@ impl WmState {
       binding_modes: Vec::new(),
       ignored_windows: Vec::new(),
       is_paused: false,
+      is_gaming_mode: false,
+      gaming_promoted_floating: HashSet::new(),
       is_focus_synced: false,
       has_initialized: false,
       event_tx,

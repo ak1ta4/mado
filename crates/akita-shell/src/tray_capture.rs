@@ -6,28 +6,34 @@
 
 use std::collections::HashMap;
 use std::mem::size_of;
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::{Value, json};
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{
-    AttachThreadInput, GetCurrentThreadId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
-    QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+    AttachThreadInput, GetCurrentThreadId, OpenProcess, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, keybd_event};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VK_LWIN, VK_RWIN, keybd_event,
+};
+use windows::Win32::UI::Shell::{ABM_GETSTATE, ABS_AUTOHIDE, APPBARDATA, SHAppBarMessage};
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW,
-    DestroyWindow, DispatchMessageW, FindWindowExW, GWL_EXSTYLE, GetCursorPos,
-    GetForegroundWindow, GetMessageW, GetWindowLongW, GetWindowThreadProcessId, HICON,
-    HWND_BROADCAST, HWND_TOPMOST, IsWindow, MSG, MSGFLT_ALLOW, PostMessageW, PostQuitMessage,
-    RegisterClassExW, RegisterWindowMessageW, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SendMessageTimeoutW, SendNotifyMessageW, SetForegroundWindow, SetTimer,
-    SetWindowPos, TranslateMessage, WM_COMMAND, WM_COPYDATA, WM_DESTROY, WM_DISPLAYCHANGE,
-    WM_SETTINGCHANGE, WM_SYSCOMMAND, WM_TIMER, WNDCLASSEXW, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    DestroyWindow, DispatchMessageW, FindWindowExW, GW_HWNDPREV, GWL_EXSTYLE, GetClassNameW,
+    GetCursorPos, GetForegroundWindow, GetMessageW, GetWindow, GetWindowLongW, GetWindowRect,
+    GetWindowThreadProcessId, HICON, HWND_BROADCAST, HWND_TOPMOST, IsWindow, IsWindowVisible, MSG,
+    MSGFLT_ALLOW, PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
+    SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageTimeoutW,
+    SendNotifyMessageW, SetForegroundWindow, SetTimer, SetWindowPos, TranslateMessage, WM_COMMAND,
+    WM_COPYDATA, WM_DESTROY, WM_DISPLAYCHANGE, WM_SETTINGCHANGE, WM_SYSCOMMAND, WM_TIMER,
+    WNDCLASSEXW, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{GUID, PWSTR, w};
 
@@ -84,6 +90,8 @@ struct SharedTray {
     proxy_hwnd: AtomicIsize,
     real_tray: AtomicIsize,
     last_real: AtomicIsize,
+    taskbar_created_msg: AtomicU32,
+    win_key_grace_ticks: AtomicU32,
     ticks: Mutex<(u32, i32)>,
 }
 
@@ -179,6 +187,8 @@ impl TrayCaptureGuard {
                 proxy_hwnd: AtomicIsize::new(0),
                 real_tray: AtomicIsize::new(0),
                 last_real: AtomicIsize::new(0),
+                taskbar_created_msg: AtomicU32::new(0),
+                win_key_grace_ticks: AtomicU32::new(0),
                 ticks: Mutex::new((0, -1)),
             })
         });
@@ -254,28 +264,206 @@ fn find_real_tray(proxy: HWND) -> HWND {
     }
 }
 
-fn is_windows_shell_overlay_foreground() -> bool {
-    // SAFETY: Queries the current foreground window and its owning executable stem.
-    let fg = unsafe { GetForegroundWindow() };
-    if fg.is_invalid() {
+fn class_name_for_hwnd(hwnd: HWND) -> String {
+    let mut buf = [0u16; 128];
+    // SAFETY: `buf` is a valid mutable UTF-16 buffer for `GetClassNameW`.
+    let len = unsafe { GetClassNameW(hwnd, &mut buf) };
+    if len <= 0 {
+        return String::new();
+    }
+    String::from_utf16_lossy(&buf[..len as usize])
+}
+
+fn is_windows_shell_overlay_window(hwnd: HWND, real: HWND) -> bool {
+    if hwnd.is_invalid() {
         return false;
     }
-    let stem = process_name_for_hwnd(fg);
+    if hwnd == real {
+        return true;
+    }
+    let class = class_name_for_hwnd(hwnd);
+    if class == "Shell_TrayWnd"
+        || class == "Shell_SecondaryTrayWnd"
+        || class == "NotifyIconOverflowWindow"
+        || class == "TopLevelWindowForOverflowXamlIsland"
+        || class == "TaskListThumbnailWnd"
+        || class == "XamlExplorerHostIslandWindow"
+    {
+        return true;
+    }
+    let stem = process_name_for_hwnd(hwnd);
     stem.eq_ignore_ascii_case("StartMenuExperienceHost")
         || stem.eq_ignore_ascii_case("SearchHost")
+        || stem.eq_ignore_ascii_case("SearchApp")
         || stem.eq_ignore_ascii_case("ShellExperienceHost")
+        || stem.eq_ignore_ascii_case("TextInputHost")
+        || stem.eq_ignore_ascii_case("ShellHost")
+}
+
+fn is_windows_shell_overlay_foreground(real: HWND) -> bool {
+    // SAFETY: Queries the current foreground window.
+    let fg = unsafe { GetForegroundWindow() };
+    is_windows_shell_overlay_window(fg, real)
+}
+
+fn is_taskbar_autohide() -> bool {
+    let mut abd = APPBARDATA {
+        cbSize: size_of::<APPBARDATA>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `abd` has `cbSize` set; `ABM_GETSTATE` returns the taskbar state bitmask.
+    let state = unsafe { SHAppBarMessage(ABM_GETSTATE, &raw mut abd) };
+    (state & (ABS_AUTOHIDE as usize)) != 0
+}
+
+fn is_taskbar_unhidden(real: HWND) -> bool {
+    // SAFETY: Inspects taskbar visibility and on-monitor bounding rectangle.
+    unsafe {
+        if !IsWindowVisible(real).as_bool() {
+            return false;
+        }
+        let mut rect = RECT::default();
+        if GetWindowRect(real, &raw mut rect).is_err() {
+            return false;
+        }
+        let mon = MonitorFromWindow(real, MONITOR_DEFAULTTONEAREST);
+        if mon.is_invalid() {
+            return false;
+        }
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if !GetMonitorInfoW(mon, &raw mut info).as_bool() {
+            return false;
+        }
+        let m = info.rcMonitor;
+        let vis_w = (rect.right.min(m.right) - rect.left.max(m.left)).max(0);
+        let vis_h = (rect.bottom.min(m.bottom) - rect.top.max(m.top)).max(0);
+        // When auto-hidden, the taskbar tucks off-screen leaving a <= 2px sliver;
+        // when slid up via Win key or hover, its visible overlap is >= 16px on both axes.
+        vis_w >= 16 && vis_h >= 16
+    }
+}
+
+fn has_blocking_app_above(real: HWND, proxy: HWND, notify_hwnd: HWND) -> bool {
+    // SAFETY: Walks Z-order predecessors above `real` to see if any visible application
+    // window overlaps the taskbar and is currently covering it.
+    unsafe {
+        let mut real_rect = RECT::default();
+        if GetWindowRect(real, &raw mut real_rect).is_err() {
+            return false;
+        }
+        let mut cur = real;
+        for _ in 0..64 {
+            let Ok(prev) = GetWindow(cur, GW_HWNDPREV) else {
+                break;
+            };
+            if prev.is_invalid() || prev == cur {
+                break;
+            }
+            cur = prev;
+            if cur == proxy || cur == notify_hwnd {
+                continue;
+            }
+            if !IsWindowVisible(cur).as_bool() {
+                continue;
+            }
+            let mut wr = RECT::default();
+            if GetWindowRect(cur, &raw mut wr).is_err() {
+                continue;
+            }
+            if wr.right - wr.left <= 2 || wr.bottom - wr.top <= 2 {
+                continue;
+            }
+            let overlaps = wr.left < real_rect.right
+                && wr.right > real_rect.left
+                && wr.top < real_rect.bottom
+                && wr.bottom > real_rect.top;
+            if !overlaps {
+                continue;
+            }
+            if is_windows_shell_overlay_window(cur, real) {
+                continue;
+            }
+            return true;
+        }
+        false
+    }
+}
+
+fn raise_secondary_taskbars(proxy: HWND, notify_hwnd: HWND) {
+    let mut h = HWND::default();
+    loop {
+        // SAFETY: Enumerates secondary monitor taskbars (`Shell_SecondaryTrayWnd`).
+        let next = unsafe { FindWindowExW(None, h, w!("Shell_SecondaryTrayWnd"), None) };
+        match next {
+            Ok(found) if !found.is_invalid() => {
+                if has_blocking_app_above(found, proxy, notify_hwnd) {
+                    // SAFETY: Raises secondary taskbar above covering application windows.
+                    unsafe {
+                        let _ = SetWindowPos(
+                            found,
+                            HWND_TOPMOST,
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE,
+                        );
+                    }
+                }
+                h = found;
+            }
+            _ => break,
+        }
+    }
 }
 
 fn ensure_tray_zorder(proxy: HWND, real: HWND) {
-    // SAFETY: Queries top `Shell_TrayWnd` and only adjusts Z-order when actually needed,
-    // avoiding 10Hz `SetWindowPos` churn while ensuring Explorer's taskbar always rises
-    // above Task Manager and tiled apps whenever Start Menu / Search is open.
+    let notify_hwnd = shared().map_or_default(|st| {
+        HWND(st.notify_hwnd.load(Ordering::Relaxed) as *mut std::ffi::c_void)
+    });
+
+    // Track Windows key presses so Explorer's auto-hidden taskbar is raised
+    // immediately as it begins sliding up, before any app can cover it.
+    // SAFETY: `GetAsyncKeyState` has no preconditions.
+    let win_key_down = unsafe {
+        ((GetAsyncKeyState(i32::from(VK_LWIN.0)) as u16) & 0x8000) != 0
+            || ((GetAsyncKeyState(i32::from(VK_RWIN.0)) as u16) & 0x8000) != 0
+    };
+    let win_key_grace = if let Some(st) = shared() {
+        if win_key_down {
+            // 16 ticks * 50ms = 800ms grace window while Start Menu & taskbar animate in.
+            st.win_key_grace_ticks.store(16, Ordering::Relaxed);
+            true
+        } else {
+            let prev = st.win_key_grace_ticks.load(Ordering::Relaxed);
+            if prev > 0 {
+                st.win_key_grace_ticks.store(prev - 1, Ordering::Relaxed);
+                true
+            } else {
+                false
+            }
+        }
+    } else {
+        win_key_down
+    };
+
+    // SAFETY: Only calls `SetWindowPos` when Explorer's taskbar actually lost TOPMOST
+    // or is being covered by an application window while unhidden / Start Menu is open.
     unsafe {
         let real_valid = !real.is_invalid() && IsWindow(real).as_bool();
         if real_valid {
             let ex_style = GetWindowLongW(real, GWL_EXSTYLE).cast_unsigned();
-            let shell_overlay_active = is_windows_shell_overlay_foreground();
-            if (ex_style & WS_EX_TOPMOST.0) == 0 || shell_overlay_active {
+            let lost_topmost = (ex_style & WS_EX_TOPMOST.0) == 0;
+            let shell_overlay_active = is_windows_shell_overlay_foreground(real);
+            let autohide_shown = is_taskbar_autohide() && is_taskbar_unhidden(real);
+            let taskbar_active = shell_overlay_active || autohide_shown || win_key_grace;
+            let covered_by_app =
+                taskbar_active && has_blocking_app_above(real, proxy, notify_hwnd);
+
+            if lost_topmost || covered_by_app || win_key_down {
                 let _ = SetWindowPos(
                     real,
                     HWND_TOPMOST,
@@ -285,6 +473,9 @@ fn ensure_tray_zorder(proxy: HWND, real: HWND) {
                     0,
                     SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE,
                 );
+            }
+            if taskbar_active {
+                raise_secondary_taskbars(proxy, notify_hwnd);
             }
         }
 
@@ -364,14 +555,24 @@ fn run_tray_proxy_loop() {
         };
 
         st.proxy_hwnd.store(hwnd.0 as isize, Ordering::Release);
-        // Allow non-elevated apps (Discord, Spotify, Steam, NVIDIA, Razer, OneDrive, etc.)
-        // to send WM_COPYDATA tray notifications even when akita-shell runs elevated (UIPI).
+        let taskbar_created = RegisterWindowMessageW(w!("TaskbarCreated"));
+        st.taskbar_created_msg
+            .store(taskbar_created, Ordering::Release);
+        // Allow non-elevated apps (Discord, Spotify, Steam, NVIDIA, Razer, OneDrive, Explorer)
+        // to send tray and shell notifications even when `mado.exe` runs elevated (UIPI).
         let _ = ChangeWindowMessageFilterEx(hwnd, WM_COPYDATA, MSGFLT_ALLOW, None);
+        let _ = ChangeWindowMessageFilterEx(hwnd, WM_COMMAND, MSGFLT_ALLOW, None);
+        let _ = ChangeWindowMessageFilterEx(hwnd, WM_SYSCOMMAND, MSGFLT_ALLOW, None);
+        let _ = ChangeWindowMessageFilterEx(hwnd, WM_SETTINGCHANGE, MSGFLT_ALLOW, None);
+        let _ = ChangeWindowMessageFilterEx(hwnd, WM_DISPLAYCHANGE, MSGFLT_ALLOW, None);
+        if taskbar_created != 0 {
+            let _ = ChangeWindowMessageFilterEx(hwnd, taskbar_created, MSGFLT_ALLOW, None);
+        }
         let real = find_real_tray(hwnd);
         st.real_tray.store(real.0 as isize, Ordering::Release);
         st.last_real.store(real.0 as isize, Ordering::Release);
         keep_on_top(hwnd);
-        let _ = SetTimer(hwnd, 1, 200, None);
+        let _ = SetTimer(hwnd, 1, 50, None);
         trigger_rescan();
 
         let mut msg = MSG::default();
@@ -447,7 +648,15 @@ unsafe extern "system" fn tray_wnd_proc(
         WM_COMMAND | WM_SYSCOMMAND | WM_SETTINGCHANGE | WM_DISPLAYCHANGE => {
             forward_to_real(msg, wparam, lparam)
         }
-        m if (0x0400..0xC000).contains(&m) => forward_to_real(msg, wparam, lparam),
+        m if m >= 0x0400 => {
+            // Do not re-forward `TaskbarCreated` since `HWND_BROADCAST` already delivers it to Explorer.
+            let tc = shared().map_or(0, |st| st.taskbar_created_msg.load(Ordering::Relaxed));
+            if tc != 0 && m == tc {
+                LRESULT(0)
+            } else {
+                forward_to_real(msg, wparam, lparam)
+            }
+        }
         // SAFETY: Standard fallback for unhandled messages.
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
     }
@@ -461,16 +670,16 @@ fn on_tray_tick(proxy: HWND) {
     if let Ok(mut guard) = st.ticks.lock() {
         guard.0 = guard.0.saturating_add(1);
         let ticks = guard.0;
-        if ticks == 20 || ticks == 120 {
+        if ticks == 80 || ticks == 480 {
             should_rescan = true;
         }
-        if ticks.is_multiple_of(2) {
+        if ticks.is_multiple_of(8) {
             let cur = find_real_tray(proxy);
             let cur_raw = cur.0 as isize;
             let last_raw = st.last_real.load(Ordering::Acquire);
             if cur_raw != 0 && cur_raw != last_raw {
                 if last_raw != 0 {
-                    guard.1 = (ticks + 6).cast_signed();
+                    guard.1 = (ticks + 24).cast_signed();
                 }
                 st.last_real.store(cur_raw, Ordering::Release);
                 st.real_tray.store(cur_raw, Ordering::Release);

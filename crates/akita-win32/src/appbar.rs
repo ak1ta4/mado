@@ -28,6 +28,7 @@ use crate::error::Win32Error;
 pub struct AppBarGuard {
     hwnd: HWND,
     rect: RECT,
+    callback_message: u32,
     registered: bool,
 }
 
@@ -35,9 +36,20 @@ impl AppBarGuard {
     /// Registers `hwnd` as a top-edge `AppBar` and reserves `height` pixels across
     /// the primary screen width (or `monitor_rect` if updated later).
     pub fn new(hwnd: HWND, height: i32) -> Result<Self, Win32Error> {
+        Self::new_with_callback(hwnd, height, 0)
+    }
+
+    /// Registers `hwnd` as a top-edge `AppBar` with a Win32 callback message
+    /// (for `ABN_POSCHANGED` / `ABN_FULLSCREENAPP`) and reserves `height` pixels.
+    pub fn new_with_callback(
+        hwnd: HWND,
+        height: i32,
+        callback_message: u32,
+    ) -> Result<Self, Win32Error> {
         let mut abd = APPBARDATA {
             cbSize: size_of::<APPBARDATA>() as u32,
             hWnd: hwnd,
+            uCallbackMessage: callback_message,
             uEdge: ABE_TOP,
             ..Default::default()
         };
@@ -60,6 +72,7 @@ impl AppBarGuard {
                 right: screen_width,
                 bottom: height.max(1),
             },
+            callback_message,
             registered: true,
         };
 
@@ -67,13 +80,28 @@ impl AppBarGuard {
         Ok(guard)
     }
 
-    /// Queries and commits the `AppBar` position for `(left, top, right, bottom)`.
+    /// Ensures the `AppBar` is registered (re-registering if Explorer restarted)
+    /// and commits the requested position `(left, top, right, bottom)`.
     /// Returns the actual `(left, top, right, bottom)` granted by the shell.
     pub fn update_position(&mut self, desired: (i32, i32, i32, i32)) -> (i32, i32, i32, i32) {
+        if !self.registered {
+            let mut reg = APPBARDATA {
+                cbSize: size_of::<APPBARDATA>() as u32,
+                hWnd: self.hwnd,
+                uCallbackMessage: self.callback_message,
+                uEdge: ABE_TOP,
+                ..Default::default()
+            };
+            // SAFETY: `reg` is initialized with `cbSize` and a valid `HWND`.
+            if unsafe { SHAppBarMessage(ABM_NEW, &raw mut reg) } != 0 {
+                self.registered = true;
+            }
+        }
         let height = (desired.3 - desired.1).max(1);
         let mut abd = APPBARDATA {
             cbSize: size_of::<APPBARDATA>() as u32,
             hWnd: self.hwnd,
+            uCallbackMessage: self.callback_message,
             uEdge: ABE_TOP,
             rc: RECT {
                 left: desired.0,
@@ -96,6 +124,24 @@ impl AppBarGuard {
 
         self.rect = abd.rc;
         (abd.rc.left, abd.rc.top, abd.rc.right, abd.rc.bottom)
+    }
+
+    /// Re-registers the `AppBar` (useful after `explorer.exe` restarts) and commits `desired`.
+    pub fn ensure_registered_and_update(
+        &mut self,
+        desired: (i32, i32, i32, i32),
+    ) -> (i32, i32, i32, i32) {
+        let mut reg = APPBARDATA {
+            cbSize: size_of::<APPBARDATA>() as u32,
+            hWnd: self.hwnd,
+            uCallbackMessage: self.callback_message,
+            uEdge: ABE_TOP,
+            ..Default::default()
+        };
+        // SAFETY: `ABM_NEW` returns 0 harmlessly if already registered, or re-registers after Explorer restart.
+        let _ = unsafe { SHAppBarMessage(ABM_NEW, &raw mut reg) };
+        self.registered = true;
+        self.update_position(desired)
     }
 
     /// Returns the last committed `AppBar` rectangle `(left, top, right, bottom)`.
