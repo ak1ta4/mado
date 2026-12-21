@@ -1293,8 +1293,8 @@ function renderGamingMode(on) {
   btn.classList.toggle('on', S.gamingMode);
   btn.setAttribute('aria-pressed', S.gamingMode ? 'true' : 'false');
   btn.title = S.gamingMode
-    ? 'Modo Gaming activo (tiling pausado, ventanas flotantes activas) — clic para reactivar tiling'
-    : 'Modo Gaming: pausa el tiling automático (mantiene ventanas flotantes)';
+    ? 'Modo Gaming activo (notch oculto, GlazeWM activo) — Ctrl+Alt+G para mostrar notch'
+    : 'Modo Gaming: oculta el notch manteniendo GlazeWM activo (Ctrl+Alt+G)';
 }
 if ($('barGaming')) {
   $('barGaming').onclick = async (e) => {

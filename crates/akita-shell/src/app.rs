@@ -560,16 +560,16 @@ impl ShellApp {
         self.gaming_mode = enabled;
         let (mx, my, mw, mh) = self.monitor_rect;
         if enabled {
-            info!("enabling Gaming Mode: hiding notch, releasing AppBar and pausing tiling");
+            info!("enabling Gaming Mode: hiding notch and releasing AppBar (GlazeWM stays active)");
             self.panel_open = false;
             self.set_focusable(false);
             let _ = move_offscreen(self.hwnd, true, (mx, my, mw, mh));
             self.app_bar = None;
             if let Some(wm) = self.embedded_glazewm.as_ref() {
-                wm.set_gaming_mode(true);
+                wm.refresh_work_area();
             }
         } else {
-            info!("disabling Gaming Mode: restoring notch, AppBar and resuming GlazeWM");
+            info!("disabling Gaming Mode: restoring notch and AppBar (GlazeWM stays active)");
             self.monitor_rect = primary_monitor_rect();
             self.dpi_scale = get_window_dpi_scale(self.hwnd);
             let (nmx, nmy, nmw, nmh) = self.monitor_rect;
@@ -584,7 +584,7 @@ impl ShellApp {
             self.is_fullscreen = false;
             let _ = move_offscreen(self.hwnd, false, (nmx, nmy, nmw, nmh));
             if let Some(wm) = self.embedded_glazewm.as_ref() {
-                wm.set_gaming_mode(false);
+                wm.refresh_work_area();
             }
             self.emit_js(
                 "native",
