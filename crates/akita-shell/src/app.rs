@@ -90,7 +90,9 @@ const HOTKEY_LAUNCHER: i32 = 1;
 const HOTKEY_SOUNDSWITCH: i32 = 2;
 const HOTKEY_ASK: i32 = 3;
 const HOTKEY_NEXT_WALLPAPER: i32 = 4;
+const HOTKEY_GAMING_MODE: i32 = 5;
 
+const TRAY_CMD_GAMING_MODE: u32 = 100;
 const TRAY_CMD_OPEN_CONFIG: u32 = 101;
 const TRAY_CMD_RELOAD_CONFIG: u32 = 102;
 const TRAY_CMD_RESTART: u32 = 103;
@@ -319,6 +321,7 @@ impl ShellApp {
             HOTKEY_NEXT_WALLPAPER,
             &config.hotkeys.next_wallpaper,
         );
+        let _ = register_hotkey(&mut hotkeys, HOTKEY_GAMING_MODE, "Ctrl+Alt+G");
 
         let initial_audio = AudioManager::new().snapshot_filtered(&config.audio.allowed_outputs);
         let gsmtc = GsmtcClient::default();
@@ -555,16 +558,53 @@ impl ShellApp {
 
     fn set_gaming_mode(&mut self, enabled: bool) {
         self.gaming_mode = enabled;
-        // Keep AppBar registered and accurately committed so toggling Gaming Mode
-        // off and back on never leaves windows clipped underneath the top bar.
-        self.ensure_app_bar_position();
-        if let Some(wm) = self.embedded_glazewm.as_ref() {
-            wm.set_gaming_mode(enabled);
+        let (mx, my, mw, mh) = self.monitor_rect;
+        if enabled {
+            info!("enabling Gaming Mode: hiding notch, releasing AppBar and stopping tiling");
+            self.panel_open = false;
+            self.set_focusable(false);
+            let _ = move_offscreen(self.hwnd, true, (mx, my, mw, mh));
+            self.app_bar = None;
+            if let Some(mut wm) = self.embedded_glazewm.take() {
+                wm.shutdown();
+            }
+        } else {
+            info!("disabling Gaming Mode: restoring notch, AppBar and embedded GlazeWM");
+            self.monitor_rect = primary_monitor_rect();
+            self.dpi_scale = get_window_dpi_scale(self.hwnd);
+            let (nmx, nmy, nmw, nmh) = self.monitor_rect;
+            let reserved_bar_height = self.reserved_bar_height();
+            if self.config.app_bar && self.app_bar.is_none()
+                && let Ok(mut guard) =
+                    AppBarGuard::new_with_callback(self.hwnd, reserved_bar_height, WM_APP_APPBAR)
+            {
+                guard.update_position((nmx, nmy, nmx + nmw, nmy + reserved_bar_height));
+                self.app_bar = Some(guard);
+            }
+            self.is_fullscreen = false;
+            let _ = move_offscreen(self.hwnd, false, (nmx, nmy, nmw, nmh));
+            if self.config.wm.enabled && self.embedded_glazewm.is_none() {
+                match EmbeddedGlazeWm::spawn(None) {
+                    Ok(wm) => self.embedded_glazewm = Some(wm),
+                    Err(err) => warn!(error = %err, "failed to re-spawn embedded GlazeWM"),
+                }
+            }
+            self.emit_js(
+                "native",
+                &json!({
+                    "type": "audio-toast",
+                    "title": "Mado",
+                    "device": "Gaming Mode desactivado"
+                }),
+            );
         }
         self.emit_js("gaming-mode", &Value::Bool(enabled));
     }
 
     fn on_poll_timer(&mut self) {
+        if self.gaming_mode {
+            return;
+        }
         let fullscreen_now = !self.panel_open && is_foreground_fullscreen(self.hwnd);
         if fullscreen_now != self.is_fullscreen {
             self.is_fullscreen = fullscreen_now;
@@ -1534,6 +1574,10 @@ impl ShellApp {
             HOTKEY_NEXT_WALLPAPER => {
                 self.rotate_wallpaper();
             }
+            HOTKEY_GAMING_MODE => {
+                let next = !self.gaming_mode;
+                self.set_gaming_mode(next);
+            }
             _ => {}
         }
     }
@@ -1569,6 +1613,7 @@ impl ShellApp {
                     HOTKEY_NEXT_WALLPAPER,
                     &self.config.hotkeys.next_wallpaper,
                 );
+                let _ = register_hotkey(&mut self.hotkeys, HOTKEY_GAMING_MODE, "Ctrl+Alt+G");
                 info!("reloaded config.toml and re-registered hotkeys");
                 self.emit_js(
                     "native",
@@ -1618,6 +1663,18 @@ impl ShellApp {
             let Ok(menu) = CreatePopupMenu() else {
                 return;
             };
+            let gaming_label = if self.gaming_mode {
+                w!("Desactivar Gaming Mode (Ctrl+Alt+G)")
+            } else {
+                w!("Activar Gaming Mode (Ctrl+Alt+G)")
+            };
+            let _ = AppendMenuW(
+                menu,
+                MF_STRING,
+                TRAY_CMD_GAMING_MODE as usize,
+                gaming_label,
+            );
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             let _ = AppendMenuW(
                 menu,
                 MF_STRING,
@@ -1657,6 +1714,10 @@ impl ShellApp {
         };
 
         match cmd {
+            TRAY_CMD_GAMING_MODE => {
+                let next = !self.gaming_mode;
+                self.set_gaming_mode(next);
+            }
             TRAY_CMD_OPEN_CONFIG => self.open_config_file(),
             TRAY_CMD_RELOAD_CONFIG => self.reload_config(),
             TRAY_CMD_RESTART => self.restart_self(),
@@ -1861,15 +1922,15 @@ unsafe extern "system" fn wnd_proc(
             LRESULT(0)
         }
         WM_DISPLAYCHANGE => {
-            app.ensure_app_bar_position();
-            if !app.is_fullscreen {
-                let (mx, my, mw, mh) = app.monitor_rect;
-                let _ = move_offscreen(app.hwnd, false, (mx, my, mw, mh));
-            }
-            if !app.gaming_mode
-                && let Some(wm) = app.embedded_glazewm.as_ref()
-            {
-                wm.refresh_work_area();
+            if !app.gaming_mode {
+                app.ensure_app_bar_position();
+                if !app.is_fullscreen {
+                    let (mx, my, mw, mh) = app.monitor_rect;
+                    let _ = move_offscreen(app.hwnd, false, (mx, my, mw, mh));
+                }
+                if let Some(wm) = app.embedded_glazewm.as_ref() {
+                    wm.refresh_work_area();
+                }
             }
             LRESULT(0)
         }
