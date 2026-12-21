@@ -65,7 +65,7 @@ pub fn manage_window(
         state.pending_sync.queue_workspace_to_reorder(
           window.workspace().context("No workspace.")?,
         );
-        state.pending_sync.queue_container_to_redraw(window.into());
+        state.pending_sync.queue_container_to_redraw(window);
       }
     } else {
       // OS focus should be set to the newly added window in case it's not
