@@ -11,8 +11,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::{Value, json};
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY,
+    MONITORINFO, MonitorFromPoint, MonitorFromWindow,
 };
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -316,34 +318,141 @@ fn is_taskbar_autohide() -> bool {
     (state & (ABS_AUTOHIDE as usize)) != 0
 }
 
-fn is_taskbar_unhidden(real: HWND) -> bool {
-    // SAFETY: Inspects taskbar visibility and on-monitor bounding rectangle.
+fn taskbar_monitor_rect(taskbar: HWND, is_primary: bool) -> Option<RECT> {
+    // SAFETY: Resolves the monitor that actually owns `taskbar`. When an auto-hidden
+    // bottom taskbar tucks off-screen on a multi-monitor setup with another monitor
+    // directly below it, most of `taskbar`'s rect overhangs into the lower monitor so
+    // `MonitorFromWindow` picks the wrong monitor. Probing the on-screen 2px sliver edge
+    // (top edge for bottom taskbar, then other edges) stays on the true owning monitor.
     unsafe {
-        if !IsWindowVisible(real).as_bool() {
-            return false;
-        }
         let mut rect = RECT::default();
-        if GetWindowRect(real, &raw mut rect).is_err() {
-            return false;
+        if GetWindowRect(taskbar, &raw mut rect).is_ok() {
+            let cx = rect.left + (rect.right - rect.left) / 2;
+            let cy = rect.top + (rect.bottom - rect.top) / 2;
+            let probes = [
+                POINT { x: cx, y: rect.top },
+                POINT {
+                    x: cx,
+                    y: rect.bottom - 1,
+                },
+                POINT { x: rect.left, y: cy },
+                POINT {
+                    x: rect.right - 1,
+                    y: cy,
+                },
+            ];
+            for pt in probes {
+                let mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONULL);
+                if !mon.is_invalid() {
+                    let mut info = MONITORINFO {
+                        cbSize: size_of::<MONITORINFO>() as u32,
+                        ..Default::default()
+                    };
+                    if GetMonitorInfoW(mon, &raw mut info).as_bool() {
+                        return Some(info.rcMonitor);
+                    }
+                }
+            }
         }
-        let mon = MonitorFromWindow(real, MONITOR_DEFAULTTONEAREST);
+
+        let mon = if is_primary {
+            MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY)
+        } else {
+            MonitorFromWindow(taskbar, MONITOR_DEFAULTTONEAREST)
+        };
         if mon.is_invalid() {
-            return false;
+            return None;
         }
         let mut info = MONITORINFO {
             cbSize: size_of::<MONITORINFO>() as u32,
             ..Default::default()
         };
-        if !GetMonitorInfoW(mon, &raw mut info).as_bool() {
+        if GetMonitorInfoW(mon, &raw mut info).as_bool() {
+            Some(info.rcMonitor)
+        } else {
+            None
+        }
+    }
+}
+
+fn is_rect_unhidden_on_monitor(rect: RECT, mon: RECT) -> bool {
+    let vis_w = (rect.right.min(mon.right) - rect.left.max(mon.left)).max(0);
+    let vis_h = (rect.bottom.min(mon.bottom) - rect.top.max(mon.top)).max(0);
+    // When auto-hidden, the taskbar tucks off-screen leaving a <= 2px sliver;
+    // when slid up via Win key or hover, its visible overlap is >= 16px on both axes.
+    vis_w >= 16 && vis_h >= 16
+}
+
+fn is_point_near_taskbar_edge(pt: POINT, rect: RECT, mon: RECT) -> bool {
+    const EDGE_MARGIN: i32 = 6;
+    if pt.x < mon.left || pt.x >= mon.right || pt.y < mon.top || pt.y >= mon.bottom {
+        return false;
+    }
+    let horizontal = (rect.right - rect.left) >= (rect.bottom - rect.top);
+    if horizontal {
+        let near_bottom = rect.bottom >= mon.bottom - 2;
+        if near_bottom {
+            pt.y >= mon.bottom - EDGE_MARGIN
+        } else {
+            pt.y < mon.top + EDGE_MARGIN
+        }
+    } else {
+        let near_right = rect.right >= mon.right - 2;
+        if near_right {
+            pt.x >= mon.right - EDGE_MARGIN
+        } else {
+            pt.x < mon.left + EDGE_MARGIN
+        }
+    }
+}
+
+fn is_taskbar_unhidden(taskbar: HWND, is_primary: bool) -> bool {
+    // SAFETY: Inspects taskbar visibility and on-monitor bounding rectangle.
+    unsafe {
+        if !IsWindowVisible(taskbar).as_bool() {
             return false;
         }
-        let m = info.rcMonitor;
-        let vis_w = (rect.right.min(m.right) - rect.left.max(m.left)).max(0);
-        let vis_h = (rect.bottom.min(m.bottom) - rect.top.max(m.top)).max(0);
-        // When auto-hidden, the taskbar tucks off-screen leaving a <= 2px sliver;
-        // when slid up via Win key or hover, its visible overlap is >= 16px on both axes.
-        vis_w >= 16 && vis_h >= 16
+        let mut rect = RECT::default();
+        if GetWindowRect(taskbar, &raw mut rect).is_err() {
+            return false;
+        }
+        let Some(mon) = taskbar_monitor_rect(taskbar, is_primary) else {
+            return false;
+        };
+        is_rect_unhidden_on_monitor(rect, mon)
     }
+}
+
+fn is_cursor_near_taskbar_edge(taskbar: HWND, is_primary: bool) -> bool {
+    // SAFETY: Compares current cursor position against the taskbar's edge on its monitor.
+    unsafe {
+        let mut pt = POINT::default();
+        if GetCursorPos(&raw mut pt).is_err() {
+            return false;
+        }
+        let mut rect = RECT::default();
+        if GetWindowRect(taskbar, &raw mut rect).is_err() {
+            return false;
+        }
+        let Some(mon) = taskbar_monitor_rect(taskbar, is_primary) else {
+            return false;
+        };
+        is_point_near_taskbar_edge(pt, rect, mon)
+    }
+}
+
+fn is_window_cloaked(hwnd: HWND) -> bool {
+    let mut cloaked = 0u32;
+    // SAFETY: `cloaked` is a valid out-pointer of size `size_of::<u32>()`.
+    let res = unsafe {
+        DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAKED,
+            (&raw mut cloaked).cast(),
+            size_of::<u32>() as u32,
+        )
+    };
+    res.is_ok() && cloaked != 0
 }
 
 fn has_blocking_app_above(real: HWND, proxy: HWND, notify_hwnd: HWND) -> bool {
@@ -366,7 +475,7 @@ fn has_blocking_app_above(real: HWND, proxy: HWND, notify_hwnd: HWND) -> bool {
             if cur == proxy || cur == notify_hwnd {
                 continue;
             }
-            if !IsWindowVisible(cur).as_bool() {
+            if !IsWindowVisible(cur).as_bool() || is_window_cloaked(cur) {
                 continue;
             }
             let mut wr = RECT::default();
@@ -392,16 +501,29 @@ fn has_blocking_app_above(real: HWND, proxy: HWND, notify_hwnd: HWND) -> bool {
     }
 }
 
-fn raise_secondary_taskbars(proxy: HWND, notify_hwnd: HWND) {
+fn raise_secondary_taskbars(
+    proxy: HWND,
+    notify_hwnd: HWND,
+    autohide: bool,
+    fg_fullscreen: bool,
+    global_active: bool,
+) {
     let mut h = HWND::default();
     loop {
         // SAFETY: Enumerates secondary monitor taskbars (`Shell_SecondaryTrayWnd`).
         let next = unsafe { FindWindowExW(None, h, w!("Shell_SecondaryTrayWnd"), None) };
         match next {
             Ok(found) if !found.is_invalid() => {
-                if has_blocking_app_above(found, proxy, notify_hwnd) {
-                    // SAFETY: Raises secondary taskbar above covering application windows.
-                    unsafe {
+                // SAFETY: Inspects secondary taskbar TOPMOST style and raises it if needed.
+                unsafe {
+                    let ex_style = GetWindowLongW(found, GWL_EXSTYLE).cast_unsigned();
+                    let lost_topmost = !fg_fullscreen && (ex_style & WS_EX_TOPMOST.0) == 0;
+                    let active = global_active
+                        || (autohide
+                            && (is_taskbar_unhidden(found, false)
+                                || (!fg_fullscreen && is_cursor_near_taskbar_edge(found, false))));
+                    let covered = active && has_blocking_app_above(found, proxy, notify_hwnd);
+                    if lost_topmost || covered {
                         let _ = SetWindowPos(
                             found,
                             HWND_TOPMOST,
@@ -451,15 +573,21 @@ fn ensure_tray_zorder(proxy: HWND, real: HWND) {
     };
 
     // SAFETY: Only calls `SetWindowPos` when Explorer's taskbar actually lost TOPMOST
-    // or is being covered by an application window while unhidden / Start Menu is open.
+    // (outside genuine fullscreen games) or is being covered by an application window
+    // while unhidden, cursor-hovered at the taskbar edge, or Start Menu / Search is open.
     unsafe {
+        let fg_fullscreen = akita_win32::is_foreground_fullscreen(notify_hwnd);
+        let autohide = is_taskbar_autohide();
+        let shell_overlay_active = is_windows_shell_overlay_foreground(real);
+        let global_active = shell_overlay_active || win_key_grace;
         let real_valid = !real.is_invalid() && IsWindow(real).as_bool();
         if real_valid {
             let ex_style = GetWindowLongW(real, GWL_EXSTYLE).cast_unsigned();
-            let lost_topmost = (ex_style & WS_EX_TOPMOST.0) == 0;
-            let shell_overlay_active = is_windows_shell_overlay_foreground(real);
-            let autohide_shown = is_taskbar_autohide() && is_taskbar_unhidden(real);
-            let taskbar_active = shell_overlay_active || autohide_shown || win_key_grace;
+            let lost_topmost = !fg_fullscreen && (ex_style & WS_EX_TOPMOST.0) == 0;
+            let autohide_shown = autohide && is_taskbar_unhidden(real, true);
+            let cursor_near_edge =
+                autohide && !fg_fullscreen && is_cursor_near_taskbar_edge(real, true);
+            let taskbar_active = global_active || autohide_shown || cursor_near_edge;
             let covered_by_app =
                 taskbar_active && has_blocking_app_above(real, proxy, notify_hwnd);
 
@@ -474,10 +602,9 @@ fn ensure_tray_zorder(proxy: HWND, real: HWND) {
                     SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE,
                 );
             }
-            if taskbar_active {
-                raise_secondary_taskbars(proxy, notify_hwnd);
-            }
         }
+
+        raise_secondary_taskbars(proxy, notify_hwnd, autohide, fg_fullscreen, global_active);
 
         let first = FindWindowExW(None, None, w!("Shell_TrayWnd"), None).unwrap_or_default();
         if first != proxy {
@@ -911,5 +1038,65 @@ fn click_tray_icon(key: &str, button: &str) {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn autohide_taskbar_hidden_sliver_with_stacked_monitor_is_detected_as_hidden() {
+        let primary = RECT {
+            left: 0,
+            top: 0,
+            right: 3840,
+            bottom: 2160,
+        };
+        let hidden_rect = RECT {
+            left: 0,
+            top: 2158,
+            right: 3840,
+            bottom: 2230,
+        };
+        let shown_rect = RECT {
+            left: 0,
+            top: 2088,
+            right: 3840,
+            bottom: 2160,
+        };
+        assert!(!is_rect_unhidden_on_monitor(hidden_rect, primary));
+        assert!(is_rect_unhidden_on_monitor(shown_rect, primary));
+    }
+
+    #[test]
+    fn cursor_near_bottom_taskbar_edge_triggers_only_at_bottom_strip() {
+        let primary = RECT {
+            left: 0,
+            top: 0,
+            right: 3840,
+            bottom: 2160,
+        };
+        let hidden_rect = RECT {
+            left: 0,
+            top: 2158,
+            right: 3840,
+            bottom: 2230,
+        };
+        assert!(is_point_near_taskbar_edge(
+            POINT { x: 1920, y: 2159 },
+            hidden_rect,
+            primary
+        ));
+        assert!(!is_point_near_taskbar_edge(
+            POINT { x: 1920, y: 2100 },
+            hidden_rect,
+            primary
+        ));
+        assert!(!is_point_near_taskbar_edge(
+            POINT { x: 1920, y: 2200 },
+            hidden_rect,
+            primary
+        ));
     }
 }

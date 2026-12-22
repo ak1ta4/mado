@@ -37,7 +37,7 @@ mod wm_state;
 #[derive(Debug, Clone, Copy)]
 enum EmbeddedControl {
   SetGamingMode(bool),
-  RefreshWorkArea,
+  RefreshWorkArea { follow_up: bool },
   DelayedRedraw,
 }
 
@@ -127,10 +127,21 @@ impl EmbeddedGlazeWm {
     let _ = self.control_tx.send(EmbeddedControl::SetGamingMode(enabled));
   }
 
-  /// Requests an immediate monitor work-area refresh and container redraw
-  /// (for example after AppBar re-registration or exiting a fullscreen game).
+  /// Requests an immediate monitor work-area refresh and container redraw, plus
+  /// short delayed follow-ups in case Windows commits `ABM_SETPOS` / `SPI_SETWORKAREA`
+  /// asynchronously after the call.
   pub fn refresh_work_area(&self) {
-    let _ = self.control_tx.send(EmbeddedControl::RefreshWorkArea);
+    let _ = self
+      .control_tx
+      .send(EmbeddedControl::RefreshWorkArea { follow_up: true });
+  }
+
+  /// Requests a single immediate monitor work-area refresh and container redraw
+  /// (used when responding to an OS `SPI_SETWORKAREA` broadcast).
+  pub fn refresh_work_area_once(&self) {
+    let _ = self
+      .control_tx
+      .send(EmbeddedControl::RefreshWorkArea { follow_up: false });
   }
 
   /// Requests a graceful shutdown and waits for GlazeWM to uncloak/restore windows.
@@ -285,22 +296,33 @@ async fn run_embedded_wm(
               let tx = control_tx.clone();
               tokio::spawn(async move {
                 tokio::time::sleep(Duration::from_millis(180)).await;
-                let _ = tx.send(EmbeddedControl::RefreshWorkArea);
+                let _ = tx.send(EmbeddedControl::RefreshWorkArea {
+                  follow_up: false,
+                });
               });
               res
             }
           }
-          EmbeddedControl::RefreshWorkArea => {
+          EmbeddedControl::RefreshWorkArea { follow_up } => {
             if wm.state.is_gaming_mode || wm.state.is_paused {
               Ok(())
             } else {
-              let res =
-                handle_display_settings_changed(&mut wm.state, &config);
-              if res.is_ok() && wm.state.pending_sync.has_changes() {
-                platform_sync(&mut wm.state, &config)
-              } else {
-                res
+              let res = refresh_work_area_and_sync(&mut wm, &config);
+              if follow_up {
+                // Explorer commits `ABM_SETPOS` / `ABM_REMOVE` -> `SPI_SETWORKAREA`
+                // asynchronously; schedule short follow-up syncs so primary-monitor
+                // windows always snap cleanly into the final `rcWork`.
+                for delay_ms in [160u64, 360u64] {
+                  let tx = control_tx.clone();
+                  tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                    let _ = tx.send(EmbeddedControl::RefreshWorkArea {
+                      follow_up: false,
+                    });
+                  });
+                }
               }
+              res
             }
           }
           EmbeddedControl::DelayedRedraw => {
@@ -377,6 +399,20 @@ async fn run_embedded_wm(
   wm.cleanup(&mut config, &mut ipc_server);
   let _ = InvokeCommand::WmExit;
   Ok(())
+}
+
+fn refresh_work_area_and_sync(
+  wm: &mut WindowManager,
+  config: &UserConfig,
+) -> anyhow::Result<()> {
+  handle_display_settings_changed(&mut wm.state, config)?;
+  for workspace in wm.state.workspaces() {
+    wm.state.pending_sync.queue_workspace_to_reorder(workspace);
+  }
+  wm.state
+    .pending_sync
+    .queue_container_to_redraw(wm.state.root_container.clone());
+  platform_sync(&mut wm.state, config)
 }
 
 fn resync_after_gaming_mode(

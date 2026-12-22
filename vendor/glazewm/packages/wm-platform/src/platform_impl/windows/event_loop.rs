@@ -14,11 +14,13 @@ use windows::{
     Foundation::{HWND, LPARAM, LRESULT, WPARAM},
     System::Threading::GetCurrentThreadId,
     UI::WindowsAndMessaging::{
-      CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-      GetMessageW, PostMessageW, PostThreadMessageW, RegisterClassW,
-      RegisterWindowMessageW, SendMessageW, TranslateMessage, CS_HREDRAW,
-      CS_VREDRAW, CW_USEDEFAULT, MSG, WINDOW_EX_STYLE, WM_QUIT, WNDCLASSW,
-      WNDPROC, WS_OVERLAPPEDWINDOW,
+      ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW,
+      DestroyWindow, DispatchMessageW, GetMessageW, PostMessageW,
+      PostThreadMessageW, RegisterClassW, RegisterWindowMessageW,
+      SendMessageW, TranslateMessage, CS_HREDRAW, CS_VREDRAW,
+      CW_USEDEFAULT, MSG, MSGFLT_ALLOW, WINDOW_EX_STYLE, WM_DEVICECHANGE,
+      WM_DISPLAYCHANGE, WM_QUIT, WM_SETTINGCHANGE, WNDCLASSW, WNDPROC,
+      WS_OVERLAPPEDWINDOW,
     },
   },
 };
@@ -247,6 +249,29 @@ impl EventLoop {
       return Err(crate::Error::Platform(
         "Creation of message window failed.".to_string(),
       ));
+    }
+
+    // Allow Medium-IL Explorer broadcasts (e.g. `SPI_SETWORKAREA` after AppBar
+    // changes) to reach this message window when running elevated (High-IL).
+    unsafe {
+      let _ = ChangeWindowMessageFilterEx(
+        handle,
+        WM_SETTINGCHANGE,
+        MSGFLT_ALLOW,
+        None,
+      );
+      let _ = ChangeWindowMessageFilterEx(
+        handle,
+        WM_DISPLAYCHANGE,
+        MSGFLT_ALLOW,
+        None,
+      );
+      let _ = ChangeWindowMessageFilterEx(
+        handle,
+        WM_DEVICECHANGE,
+        MSGFLT_ALLOW,
+        None,
+      );
     }
 
     Ok(handle.0)

@@ -46,6 +46,23 @@ impl AppBarGuard {
         height: i32,
         callback_message: u32,
     ) -> Result<Self, Win32Error> {
+        // SAFETY: `GetSystemMetrics` is safe to call with `SM_CXSCREEN`.
+        let screen_width = unsafe { GetSystemMetrics(SM_CXSCREEN) }.max(1);
+        Self::new_with_rect_and_callback(
+            hwnd,
+            (0, 0, screen_width, height.max(1)),
+            callback_message,
+        )
+    }
+
+    /// Registers `hwnd` as a top-edge `AppBar` with a Win32 callback message and
+    /// commits the exact `(left, top, right, bottom)` reservation in a single
+    /// `ABM_NEW` + `ABM_QUERYPOS` + `ABM_SETPOS` pass.
+    pub fn new_with_rect_and_callback(
+        hwnd: HWND,
+        desired: (i32, i32, i32, i32),
+        callback_message: u32,
+    ) -> Result<Self, Win32Error> {
         let mut abd = APPBARDATA {
             cbSize: size_of::<APPBARDATA>() as u32,
             hWnd: hwnd,
@@ -62,21 +79,25 @@ impl AppBarGuard {
             ));
         }
 
-        // SAFETY: `GetSystemMetrics` is safe to call with `SM_CXSCREEN`.
-        let screen_width = unsafe { GetSystemMetrics(SM_CXSCREEN) }.max(1);
+        let height = (desired.3 - desired.1).max(1);
         let mut guard = Self {
             hwnd,
             rect: RECT {
-                left: 0,
-                top: 0,
-                right: screen_width,
-                bottom: height.max(1),
+                left: desired.0,
+                top: desired.1,
+                right: desired.2.max(desired.0 + 1),
+                bottom: desired.1 + height,
             },
             callback_message,
             registered: true,
         };
 
-        guard.update_position((0, 0, screen_width, height.max(1)));
+        guard.update_position((
+            desired.0,
+            desired.1,
+            desired.2.max(desired.0 + 1),
+            desired.1 + height,
+        ));
         Ok(guard)
     }
 

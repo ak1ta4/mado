@@ -41,7 +41,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyboardLayout, VK_CONTROL, VK_LBUTTON, VK_MENU,
 };
@@ -51,11 +51,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DestroyMenu, DispatchMessageW, GWL_EXSTYLE, GWLP_USERDATA, GetCursorPos, GetForegroundWindow,
     GetMessageW, GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId, IDC_ARROW, KillTimer,
     LoadCursorW, LoadIconW, MF_SEPARATOR, MF_STRING, MSG, MSGFLT_ALLOW, PostMessageW,
-    PostQuitMessage, RegisterClassExW, SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos,
-    TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenu, TranslateMessage,
-    WM_APP, WM_DESTROY, WM_DISPLAYCHANGE, WM_HOTKEY, WM_NCCREATE, WM_NULL, WM_SETTINGCHANGE,
-    WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+    PostQuitMessage, RegisterClassExW, SPI_SETWORKAREA, SW_SHOWNORMAL, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetTimer,
+    SetWindowLongPtrW, SetWindowPos, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD,
+    TrackPopupMenu, TranslateMessage, WM_APP, WM_DESTROY, WM_DISPLAYCHANGE, WM_HOTKEY, WM_NCCREATE,
+    WM_NULL, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
 };
 use windows::core::{PCWSTR, PWSTR, w};
 use wry::dpi::{PhysicalPosition, PhysicalSize, Position, Size};
@@ -254,18 +255,20 @@ impl ShellApp {
         ipc_rx: Receiver<String>,
         shutdown_flag: Arc<AtomicBool>,
     ) -> Result<Self, String> {
-        let dpi_scale = get_window_dpi_scale(hwnd);
+        let dpi_scale = primary_monitor_dpi_scale(hwnd);
         let reserved_bar_height =
-            (config.app_bar_height.max(42) as f32 * dpi_scale).round() as i32;
+            reserved_bar_height_px(config.app_bar_height, dpi_scale);
+        let overlay_rect = overlay_window_rect(monitor_rect);
 
         // Register AppBar FIRST so Windows updates `rcWork` BEFORE embedded GlazeWM reads monitors.
         let app_bar = if config.app_bar {
-            match AppBarGuard::new_with_callback(hwnd, reserved_bar_height, WM_APP_APPBAR) {
-                Ok(mut guard) => {
-                    let (mx, my, mw, _) = monitor_rect;
-                    guard.update_position((mx, my, mx + mw, my + reserved_bar_height));
-                    Some(guard)
-                }
+            let (mx, my, mw, _) = monitor_rect;
+            match AppBarGuard::new_with_rect_and_callback(
+                hwnd,
+                (mx, my, mx + mw, my + reserved_bar_height),
+                WM_APP_APPBAR,
+            ) {
+                Ok(guard) => Some(guard),
                 Err(err) => {
                     warn!(error = %err, "failed to register AppBarGuard");
                     None
@@ -292,8 +295,8 @@ impl ShellApp {
             .with_bounds(Rect {
                 position: Position::Physical(PhysicalPosition::new(0, 0)),
                 size: Size::Physical(PhysicalSize::new(
-                    monitor_rect.2.max(1) as u32,
-                    monitor_rect.3.max(1) as u32,
+                    overlay_rect.2.max(1) as u32,
+                    overlay_rect.3.max(1) as u32,
                 )),
             })
             .build_as_child(&HwndHandle(hwnd.0 as isize))
@@ -538,7 +541,18 @@ impl ShellApp {
     }
 
     fn reserved_bar_height(&self) -> i32 {
-        (self.config.app_bar_height.max(42) as f32 * self.dpi_scale).round() as i32
+        reserved_bar_height_px(self.config.app_bar_height, self.dpi_scale)
+    }
+
+    fn sync_webview_bounds(&self) {
+        let overlay = overlay_window_rect(self.monitor_rect);
+        let _ = self.webview.set_bounds(Rect {
+            position: Position::Physical(PhysicalPosition::new(0, 0)),
+            size: Size::Physical(PhysicalSize::new(
+                overlay.2.max(1) as u32,
+                overlay.3.max(1) as u32,
+            )),
+        });
     }
 
     fn ensure_app_bar_position(&mut self) {
@@ -547,7 +561,7 @@ impl ShellApp {
         }
         self.updating_app_bar = true;
         self.monitor_rect = primary_monitor_rect();
-        self.dpi_scale = get_window_dpi_scale(self.hwnd);
+        self.dpi_scale = primary_monitor_dpi_scale(self.hwnd);
         let reserved_bar_height = self.reserved_bar_height();
         if let Some(app_bar) = self.app_bar.as_mut() {
             let (mx, my, mw, _) = self.monitor_rect;
@@ -558,31 +572,59 @@ impl ShellApp {
 
     fn set_gaming_mode(&mut self, enabled: bool) {
         self.gaming_mode = enabled;
-        let (mx, my, mw, mh) = self.monitor_rect;
         if enabled {
             info!("enabling Gaming Mode: hiding notch and releasing AppBar (GlazeWM stays active)");
             self.panel_open = false;
             self.set_focusable(false);
-            let _ = move_offscreen(self.hwnd, true, (mx, my, mw, mh));
+            let overlay = overlay_window_rect(self.monitor_rect);
+            let _ = move_offscreen(self.hwnd, true, overlay);
+            self.updating_app_bar = true;
             self.app_bar = None;
+            self.updating_app_bar = false;
             if let Some(wm) = self.embedded_glazewm.as_ref() {
                 wm.refresh_work_area();
             }
         } else {
             info!("disabling Gaming Mode: restoring notch and AppBar (GlazeWM stays active)");
             self.monitor_rect = primary_monitor_rect();
-            self.dpi_scale = get_window_dpi_scale(self.hwnd);
-            let (nmx, nmy, nmw, nmh) = self.monitor_rect;
-            let reserved_bar_height = self.reserved_bar_height();
-            if self.config.app_bar && self.app_bar.is_none()
-                && let Ok(mut guard) =
-                    AppBarGuard::new_with_callback(self.hwnd, reserved_bar_height, WM_APP_APPBAR)
-            {
-                guard.update_position((nmx, nmy, nmx + nmw, nmy + reserved_bar_height));
-                self.app_bar = Some(guard);
-            }
+            // Always query the primary monitor's DPI directly (not `GetDpiForWindow` while
+            // `self.hwnd` is still offscreen at `(-32000, -32000)`, which returns a secondary
+            // 96 DPI monitor and shrinks the AppBar height from 63px to 42px).
+            self.dpi_scale = primary_monitor_dpi_scale(self.hwnd);
+            let overlay = overlay_window_rect(self.monitor_rect);
             self.is_fullscreen = false;
-            let _ = move_offscreen(self.hwnd, false, (nmx, nmy, nmw, nmh));
+            let _ = move_offscreen(self.hwnd, false, overlay);
+            self.sync_webview_bounds();
+            self.apply_window_region();
+
+            let (nmx, nmy, nmw, _) = self.monitor_rect;
+            let reserved_bar_height = self.reserved_bar_height();
+            self.updating_app_bar = true;
+            if self.config.app_bar {
+                if let Some(app_bar) = self.app_bar.as_mut() {
+                    app_bar.ensure_registered_and_update((
+                        nmx,
+                        nmy,
+                        nmx + nmw,
+                        nmy + reserved_bar_height,
+                    ));
+                } else {
+                    match AppBarGuard::new_with_rect_and_callback(
+                        self.hwnd,
+                        (nmx, nmy, nmx + nmw, nmy + reserved_bar_height),
+                        WM_APP_APPBAR,
+                    ) {
+                        Ok(guard) => {
+                            self.app_bar = Some(guard);
+                        }
+                        Err(err) => {
+                            warn!(error = %err, "failed to restore AppBarGuard after Gaming Mode");
+                        }
+                    }
+                }
+            }
+            self.updating_app_bar = false;
+
             if let Some(wm) = self.embedded_glazewm.as_ref() {
                 wm.refresh_work_area();
             }
@@ -605,8 +647,8 @@ impl ShellApp {
         let fullscreen_now = !self.panel_open && is_foreground_fullscreen(self.hwnd);
         if fullscreen_now != self.is_fullscreen {
             self.is_fullscreen = fullscreen_now;
-            let (mx, my, mw, mh) = self.monitor_rect;
-            let _ = move_offscreen(self.hwnd, fullscreen_now, (mx, my, mw, mh));
+            let overlay = overlay_window_rect(self.monitor_rect);
+            let _ = move_offscreen(self.hwnd, fullscreen_now, overlay);
             if !fullscreen_now {
                 self.ensure_app_bar_position();
                 if !self.gaming_mode
@@ -1763,19 +1805,21 @@ pub fn run(config: AkitaConfig) -> Result<(), String> {
 
     let ex_style = WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
     let style = WS_POPUP | WS_VISIBLE;
+    let overlay_rect = overlay_window_rect(monitor_rect);
 
     // SAFETY: Creates a borderless topmost Win32 overlay window sized to the primary monitor
-    // (clipped to exact visible UI shapes via `SetWindowRgn`).
+    // minus a 4px bottom margin (so Explorer never treats Mado as a fullscreen app) and
+    // clipped to exact visible UI shapes via `SetWindowRgn`.
     let hwnd = unsafe {
         CreateWindowExW(
             ex_style,
             class_name,
             w!("Mado"),
             style,
-            monitor_rect.0,
-            monitor_rect.1,
-            monitor_rect.2,
-            monitor_rect.3,
+            overlay_rect.0,
+            overlay_rect.1,
+            overlay_rect.2,
+            overlay_rect.3,
             None,
             None,
             hinstance,
@@ -1922,12 +1966,22 @@ unsafe extern "system" fn wnd_proc(
             if !app.gaming_mode {
                 app.ensure_app_bar_position();
                 if !app.is_fullscreen {
-                    let (mx, my, mw, mh) = app.monitor_rect;
-                    let _ = move_offscreen(app.hwnd, false, (mx, my, mw, mh));
+                    let overlay = overlay_window_rect(app.monitor_rect);
+                    let _ = move_offscreen(app.hwnd, false, overlay);
+                    app.sync_webview_bounds();
                 }
                 if let Some(wm) = app.embedded_glazewm.as_ref() {
                     wm.refresh_work_area();
                 }
+            }
+            LRESULT(0)
+        }
+        WM_SETTINGCHANGE => {
+            if wparam.0 as u32 == SPI_SETWORKAREA.0
+                && !app.updating_app_bar
+                && let Some(wm) = app.embedded_glazewm.as_ref()
+            {
+                wm.refresh_work_area_once();
             }
             LRESULT(0)
         }
@@ -2343,6 +2397,21 @@ fn register_hotkey(registry: &mut GlobalHotkeyRegistry, id: i32, spec_str: &str)
     }
 }
 
+/// Returns the overlay host window rectangle `(x, y, width, height)` for `monitor_rect`.
+///
+/// Leaves a 4px bottom margin so Windows Explorer's fullscreen detector (which inspects
+/// `GetWindowRect` and ignores `SetWindowRgn`) never misclassifies Mado as a fullscreen
+/// app on the primary monitor, which otherwise demotes `Shell_TrayWnd` to `HWND_BOTTOM`
+/// and makes the auto-hide taskbar slide up behind application windows.
+fn overlay_window_rect(monitor_rect: (i32, i32, i32, i32)) -> (i32, i32, i32, i32) {
+    let (x, y, w, h) = monitor_rect;
+    (x, y, w.max(1), (h - 4).max(1))
+}
+
+fn reserved_bar_height_px(app_bar_height: u32, dpi_scale: f32) -> i32 {
+    (app_bar_height.max(42) as f32 * dpi_scale).round() as i32
+}
+
 fn get_window_dpi_scale(hwnd: HWND) -> f32 {
     // SAFETY: `GetDpiForWindow` safely returns the effective DPI (or 0 on failure).
     let dpi = unsafe { GetDpiForWindow(hwnd) };
@@ -2351,6 +2420,24 @@ fn get_window_dpi_scale(hwnd: HWND) -> f32 {
     } else {
         (dpi as f32 / 96.0).max(0.5)
     }
+}
+
+fn primary_monitor_dpi_scale(fallback_hwnd: HWND) -> f32 {
+    // SAFETY: Queries the effective DPI of the primary monitor directly so the scale
+    // stays accurate even when `fallback_hwnd` is temporarily positioned offscreen.
+    unsafe {
+        let monitor = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+        if !monitor.is_invalid() {
+            let mut dpi_x = 0u32;
+            let mut dpi_y = 0u32;
+            if GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &raw mut dpi_x, &raw mut dpi_y).is_ok()
+                && dpi_y > 0
+            {
+                return (dpi_y as f32 / 96.0).max(0.5);
+            }
+        }
+    }
+    get_window_dpi_scale(fallback_hwnd)
 }
 
 fn primary_monitor_rect() -> (i32, i32, i32, i32) {
@@ -2583,5 +2670,20 @@ mod tests {
         assert!(html.contains("barGemini"));
         assert!(html.contains("barMouse"));
         assert!(!html.contains("Content-Security-Policy"));
+    }
+
+    #[test]
+    fn overlay_window_rect_leaves_bottom_margin() {
+        assert_eq!(
+            overlay_window_rect((0, 0, 3840, 2160)),
+            (0, 0, 3840, 2156)
+        );
+        assert_eq!(overlay_window_rect((0, 0, 1920, 4)), (0, 0, 1920, 1));
+    }
+
+    #[test]
+    fn reserved_bar_height_scales_with_dpi() {
+        assert_eq!(reserved_bar_height_px(40, 1.5), 63);
+        assert_eq!(reserved_bar_height_px(42, 1.0), 42);
     }
 }
