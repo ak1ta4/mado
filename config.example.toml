@@ -4,6 +4,7 @@
 
 label = "Mado"
 clock_24h = true
+autostart = true
 app_bar = true
 app_bar_height = 40
 home_server = "http://127.0.0.1:47800"

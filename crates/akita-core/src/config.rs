@@ -148,6 +148,7 @@ impl Default for AudioConfig {
 pub struct AkitaConfig {
     pub label: String,
     pub clock_24h: bool,
+    pub autostart: bool,
     pub app_bar: bool,
     pub app_bar_height: u32,
     pub home_server: String,
@@ -164,6 +165,7 @@ impl Default for AkitaConfig {
         Self {
             label: "Mado".to_owned(),
             clock_24h: true,
+            autostart: true,
             app_bar: true,
             app_bar_height: 40,
             home_server: "http://127.0.0.1:47800".to_owned(),
@@ -202,7 +204,11 @@ impl AkitaConfig {
         if path.exists() {
             let raw = fs::read_to_string(&path)?;
             let cfg: Self = toml::from_str(&raw)?;
-            if !raw.contains("[wallpaper]") || !raw.contains("next_wallpaper") || !raw.contains("ask_ai") {
+            if !raw.contains("[wallpaper]")
+                || !raw.contains("next_wallpaper")
+                || !raw.contains("ask_ai")
+                || !raw.contains("autostart")
+            {
                 let _ = cfg.save_to(&path);
             }
             Ok(cfg)
@@ -246,6 +252,7 @@ mod tests {
         let cfg = AkitaConfig::default();
         assert_eq!(cfg.label, "Mado");
         assert!(cfg.clock_24h);
+        assert!(cfg.autostart);
         assert!(cfg.app_bar);
         assert_eq!(cfg.app_bar_height, 40);
         assert_eq!(cfg.home_server, "http://127.0.0.1:47800");

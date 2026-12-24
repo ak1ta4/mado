@@ -263,6 +263,7 @@ notch.onNative((msg) => {
   if (msg.type === 'tray') { S.tray = msg.list || []; renderTray(); renderBarTray(); return; }
   if (msg.type === 'bar-extras') { renderBarExtras(msg.data); return; }
   if (msg.type === 'audio-toast') { showSoundToast(msg.title || 'Playback Device', msg.device || ''); return; }
+  if (msg.type === 'autostart') { if (S.cfg) S.cfg.autostart = !!msg.enabled; return; }
   if (msg.type !== 'state') return;
   const prev = S.sys;
   // Tras cambiar de idioma a mano, un estado viejo (de antes del cambio) no debe volver a pintar el anterior
@@ -1259,9 +1260,11 @@ function openPowerPop() {
   S.powerPop = true;
   $('barPower').classList.add('on');
   const el = $('powerPop');
+  const autoOn = !!(S.cfg && S.cfg.autostart);
   el.innerHTML = `<div class="pop-title">Mado</div>
     <button class="pop-dev" data-power="restart-mado">${icon('restart')}<span>Reiniciar Mado</span></button>
     <button class="pop-dev" data-power="reload-mado">${icon('gear')}<span>Recargar config</span></button>
+    <button class="pop-dev${autoOn ? ' on' : ''}" data-power="toggle-autostart">${icon('power')}<span>Iniciar con Windows</span>${autoOn ? icon('check') : ''}</button>
     <div class="pop-sep"></div>
     <div class="pop-title">Energía</div>
     <button class="pop-dev" data-power="lock">${icon('lock')}<span>Bloquear</span></button>

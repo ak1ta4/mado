@@ -106,6 +106,7 @@ fn run_check_config() -> ExitCode {
 
     println!("akita-shell config: {path}");
     println!("  theme:          {}", config.theme);
+    println!("  autostart:      {}", config.autostart);
     println!(
         "  app_bar:        {} (height={}px)",
         config.app_bar, config.app_bar_height

@@ -23,7 +23,7 @@ use akita_core::state::{AudioState, MediaState, ProviderQuota};
 use akita_search::{SearchEntry, SearchIndex};
 use akita_win32::{
     AppBarGuard, GlobalHotkeyRegistry, GsmtcClient, HotkeySpec, TrayIcon,
-    configure_transparent_overlay_window, is_foreground_fullscreen, move_offscreen,
+    configure_transparent_overlay_window, is_foreground_fullscreen, move_offscreen, set_autostart,
 };
 use glazewm_wm::EmbeddedGlazeWm;
 use raw_window_handle::{
@@ -50,7 +50,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, ChangeWindowMessageFilterEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
     DestroyMenu, DispatchMessageW, GWL_EXSTYLE, GWLP_USERDATA, GetCursorPos, GetForegroundWindow,
     GetMessageW, GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId, IDC_ARROW, KillTimer,
-    LoadCursorW, LoadIconW, MF_SEPARATOR, MF_STRING, MSG, MSGFLT_ALLOW, PostMessageW,
+    LoadCursorW, LoadIconW, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, MSGFLT_ALLOW, PostMessageW,
     PostQuitMessage, RegisterClassExW, SPI_SETWORKAREA, SW_SHOWNORMAL, SWP_FRAMECHANGED,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetTimer,
     SetWindowLongPtrW, SetWindowPos, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD,
@@ -97,7 +97,8 @@ const TRAY_CMD_GAMING_MODE: u32 = 100;
 const TRAY_CMD_OPEN_CONFIG: u32 = 101;
 const TRAY_CMD_RELOAD_CONFIG: u32 = 102;
 const TRAY_CMD_RESTART: u32 = 103;
-const TRAY_CMD_EXIT: u32 = 104;
+const TRAY_CMD_AUTOSTART: u32 = 104;
+const TRAY_CMD_EXIT: u32 = 105;
 
 const QUOTA_REFRESH_SECS: u64 = 180;
 
@@ -325,6 +326,11 @@ impl ShellApp {
             &config.hotkeys.next_wallpaper,
         );
         let _ = register_hotkey(&mut hotkeys, HOTKEY_GAMING_MODE, "Ctrl+Alt+G");
+
+        // Sync Windows Run autostart entry with config.toml (enabled by default).
+        if let Err(err) = set_autostart(config.autostart) {
+            warn!(error = %err, enabled = config.autostart, "failed to sync Windows autostart");
+        }
 
         let initial_audio = AudioManager::new().snapshot_filtered(&config.audio.allowed_outputs);
         let gsmtc = GsmtcClient::default();
@@ -863,6 +869,7 @@ impl ShellApp {
                 let cfg = json!({
                     "label": self.config.label,
                     "clock24h": self.config.clock_24h,
+                    "autostart": self.config.autostart,
                     "folders": folders,
                     "chime": false,
                     "mediaIgnore": ["Claude"],
@@ -1109,6 +1116,9 @@ impl ShellApp {
                         }
                         "reload-mado" => {
                             self.reload_config();
+                        }
+                        "toggle-autostart" => {
+                            self.toggle_autostart();
                         }
                         "exit-mado" => {
                             self.quit();
@@ -1653,6 +1663,13 @@ impl ShellApp {
                     &self.config.hotkeys.next_wallpaper,
                 );
                 let _ = register_hotkey(&mut self.hotkeys, HOTKEY_GAMING_MODE, "Ctrl+Alt+G");
+                if let Err(err) = set_autostart(self.config.autostart) {
+                    warn!(error = %err, enabled = self.config.autostart, "failed to sync Windows autostart on reload");
+                }
+                self.emit_js(
+                    "native",
+                    &json!({ "type": "autostart", "enabled": self.config.autostart }),
+                );
                 info!("reloaded config.toml and re-registered hotkeys");
                 self.emit_js(
                     "native",
@@ -1670,6 +1687,36 @@ impl ShellApp {
                     &json!({
                         "type": "audio-toast",
                         "title": "Error de configuración",
+                        "device": err.to_string()
+                    }),
+                );
+            }
+        }
+    }
+
+    fn toggle_autostart(&mut self) {
+        let next = !self.config.autostart;
+        match set_autostart(next) {
+            Ok(()) => {
+                self.config.autostart = next;
+                let _ = self.config.save();
+                self.emit_js("native", &json!({ "type": "autostart", "enabled": next }));
+                self.emit_js(
+                    "native",
+                    &json!({
+                        "type": "audio-toast",
+                        "title": "Inicio con Windows",
+                        "device": if next { "Activado" } else { "Desactivado" }
+                    }),
+                );
+            }
+            Err(err) => {
+                warn!(error = %err, enabled = next, "failed to toggle Windows autostart");
+                self.emit_js(
+                    "native",
+                    &json!({
+                        "type": "audio-toast",
+                        "title": "Inicio con Windows",
                         "device": err.to_string()
                     }),
                 );
@@ -1726,6 +1773,18 @@ impl ShellApp {
                 TRAY_CMD_RELOAD_CONFIG as usize,
                 w!("Recargar configuración"),
             );
+            let autostart_flags = MF_STRING
+                | if self.config.autostart {
+                    MF_CHECKED
+                } else {
+                    MF_UNCHECKED
+                };
+            let _ = AppendMenuW(
+                menu,
+                autostart_flags,
+                TRAY_CMD_AUTOSTART as usize,
+                w!("Iniciar con Windows"),
+            );
             let _ = AppendMenuW(
                 menu,
                 MF_STRING,
@@ -1759,6 +1818,7 @@ impl ShellApp {
             }
             TRAY_CMD_OPEN_CONFIG => self.open_config_file(),
             TRAY_CMD_RELOAD_CONFIG => self.reload_config(),
+            TRAY_CMD_AUTOSTART => self.toggle_autostart(),
             TRAY_CMD_RESTART => self.restart_self(),
             TRAY_CMD_EXIT => self.quit(),
             _ => {}
