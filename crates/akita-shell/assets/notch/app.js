@@ -1261,19 +1261,34 @@ function openPowerPop() {
   $('barPower').classList.add('on');
   const el = $('powerPop');
   const autoOn = !!(S.cfg && S.cfg.autostart);
-  el.innerHTML = `<div class="pop-title">Mado</div>
-    <button class="pop-dev" data-power="restart-mado">${icon('restart')}<span>Reiniciar Mado</span></button>
-    <button class="pop-dev" data-power="reload-mado">${icon('gear')}<span>Recargar config</span></button>
+  const gOn = !!S.gamingMode;
+  el.innerHTML = `<div class="pop-title">Mado · Entorno</div>
+    <div class="mado-theme-row">
+      <span class="mado-theme-lbl">Tema</span>
+      <div class="mado-theme-pills">
+        <button class="mado-pill" data-power="switch-islands">Islands</button>
+        <button class="mado-pill on" type="button">Notch</button>
+      </div>
+    </div>
+    <button class="pop-dev${gOn ? ' on' : ''}" data-mado="gaming">${icon('game')}<span>Modo Juego (Ctrl+Alt+G)</span>${gOn ? icon('check') : ''}</button>
     <button class="pop-dev${autoOn ? ' on' : ''}" data-power="toggle-autostart">${icon('power')}<span>Iniciar con Windows</span>${autoOn ? icon('check') : ''}</button>
-    <button class="pop-dev" data-power="switch-islands">${icon('spark')}<span>Cambiar a tema Islands</span></button>
+    <button class="pop-dev" data-power="restart-mado">${icon('restart')}<span>Reiniciar Mado</span></button>
     <div class="pop-sep"></div>
-    <div class="pop-title">Energía</div>
-    <button class="pop-dev" data-power="lock">${icon('lock')}<span>Bloquear</span></button>
-    <button class="pop-dev" data-power="sleep">${icon('moon')}<span>Suspender</span></button>
-    <button class="pop-dev" data-power="signout">${icon('out')}<span>Cerrar sesión</span></button>
-    <div class="pop-sep"></div>
-    <button class="pop-dev danger" data-power="restart">${icon('restart')}<span>Reiniciar</span></button>
-    <button class="pop-dev danger" data-power="shutdown">${icon('power')}<span>Apagar</span></button>`;
+    <div class="mado-pwr-grid">
+      <button class="mado-pwr-btn" data-power="lock">${icon('lock')}<span>Bloquear</span></button>
+      <button class="mado-pwr-btn" data-power="sleep">${icon('moon')}<span>Suspender</span></button>
+      <button class="mado-pwr-btn danger" data-power="restart">${icon('restart')}<span>Reiniciar</span></button>
+      <button class="mado-pwr-btn danger" data-power="shutdown">${icon('power')}<span>Apagar</span></button>
+    </div>`;
+  const gBtn = el.querySelector('[data-mado="gaming"]');
+  if (gBtn) {
+    gBtn.onclick = async (ev) => {
+      ev.stopPropagation();
+      closePowerPop();
+      const next = await notch.gamingModeToggle();
+      renderGamingMode(next);
+    };
+  }
   el.hidden = false;
   notch.panelOpen(true);
   requestAnimationFrame(() => { lastShape = ''; sendShape(shapeW || 150, shapeH || NOTCH_H); });
