@@ -1308,6 +1308,11 @@ impl SmoothShell {
                     .get("id")
                     .and_then(Value::as_str)
                     .map(ToOwned::to_owned);
+                let action_opt = msg
+                    .payload
+                    .get("action")
+                    .and_then(Value::as_str)
+                    .map(str::to_ascii_lowercase);
                 let lai = Arc::clone(&self.local_ai);
                 let tx = self.bg_tx.clone();
                 let hwnd_raw = self.hwnd.0 as usize;
@@ -1324,10 +1329,17 @@ impl SmoothShell {
                             .to_owned();
                         let is_active = (state == "loaded" || state == "loading")
                             && (id_opt.is_none() || active_id == selected);
-                        if is_active {
-                            guard.stop();
-                            let _ = tx.send(BgMsg::Toast("IA Local".to_owned(), "Modelo descargado".to_owned()));
-                        } else {
+                        let want_stop = match action_opt.as_deref() {
+                            Some("stop" | "unload") => true,
+                            Some("start" | "load") => false,
+                            _ => is_active,
+                        };
+                        if want_stop {
+                            if state == "loaded" || state == "loading" {
+                                guard.stop();
+                                let _ = tx.send(BgMsg::Toast("IA Local".to_owned(), "Modelo descargado".to_owned()));
+                            }
+                        } else if !is_active {
                             guard.start(if selected.is_empty() { None } else { Some(selected.as_str()) });
                             let _ = tx.send(BgMsg::Toast("IA Local".to_owned(), format!("Cargando {selected}...")));
                         }

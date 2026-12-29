@@ -307,6 +307,9 @@ impl LocalAiManager {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();
+        // Give Windows a brief moment to close the terminated server's TCP listener cleanly
+        // before the immediate post-stop `status_json()` runs.
+        std::thread::sleep(Duration::from_millis(250));
     }
 
     pub fn start(&mut self, model_id: Option<&str>) {

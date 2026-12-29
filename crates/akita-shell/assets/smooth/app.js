@@ -1182,7 +1182,9 @@
       ? lai.error
       : `${modelName}${portTag} · ${vramTxt}`;
 
-    $('lai-master-toggle').checked = isLoaded || isLoading;
+    const toggleEl = $('lai-master-toggle');
+    toggleEl.checked = isLoaded || isLoading;
+    toggleEl.disabled = laiActionBusy;
 
     // Models strip (strict DOM diff)
     const models = Array.isArray(lai.models) ? lai.models : [];
@@ -1217,7 +1219,10 @@
     // API bar + Load/Unload button
     $('lai-api-url').textContent = lai.apiDisplay || '127.0.0.1:8085/v1';
     const actBtn = $('lai-action-btn');
-    actBtn.textContent = (isLoaded || isLoading) ? 'Unload' : 'Load';
+    actBtn.disabled = laiActionBusy;
+    actBtn.textContent = laiActionBusy
+      ? (laiPendingAction === 'stop' ? 'Apagando…' : 'Cargando…')
+      : (isLoaded || isLoading) ? 'Unload' : 'Load';
     actBtn.classList.toggle('loaded', isLoaded || isLoading);
   }
 
@@ -1725,10 +1730,32 @@
     send('todoAdd', { text: txt, due });
   });
 
-  // AI & Local AI controls
+  // AI & Local AI controls (explicit start/stop + busy lock to prevent double-toggle bounce)
+  let laiActionBusy = false;
+  let laiPendingAction = '';
+  let laiBusyTimer = null;
+  function triggerLocalAiAction(action) {
+    if (laiActionBusy) return;
+    laiActionBusy = true;
+    laiPendingAction = action;
+    renderLocalAi();
+    send('localAiToggle', { action });
+    clearTimeout(laiBusyTimer);
+    laiBusyTimer = setTimeout(() => {
+      laiActionBusy = false;
+      laiPendingAction = '';
+      renderLocalAi();
+    }, 1800);
+  }
   $('ai-refresh').addEventListener('click', () => send('refreshQuotas'));
-  $('lai-master-toggle').addEventListener('change', () => send('localAiToggle', {}));
-  $('lai-action-btn').addEventListener('click', () => send('localAiToggle', {}));
+  $('lai-master-toggle').addEventListener('change', (e) => {
+    triggerLocalAiAction(e.target.checked ? 'start' : 'stop');
+  });
+  $('lai-action-btn').addEventListener('click', () => {
+    const st = state && state.localAi && state.localAi.state;
+    const isOn = st === 'loaded' || st === 'loading';
+    triggerLocalAiAction(isOn ? 'stop' : 'start');
+  });
   $('lai-copy-btn').addEventListener('click', () => {
     const url = (state && state.localAi && state.localAi.apiUrl) || `http://${$('lai-api-url').textContent}`;
     send('copyText', { text: url, label: 'API copiada' });
