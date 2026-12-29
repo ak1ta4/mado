@@ -289,16 +289,16 @@ impl LocalAiManager {
             let _ = c.wait();
         }
         // Stop managed/external Tintero (:8085) and llama-server (:8080) processes bound on loopback/wildcard
-        // without touching system/network proxies (`tailscaled`, `svchost`) or unrelated agents (e.g. :8086).
+        // without touching system/network proxies (`tailscaled`, `svchost`), unrelated agents (:8086), or $PID itself.
         let cmd = "$ports = @(8080,8085); \
             Get-NetTCPConnection -LocalPort $ports -State Listen -ErrorAction SilentlyContinue | \
             Where-Object { $_.LocalAddress -in @('127.0.0.1','0.0.0.0','::1','::') } | \
             Select-Object -ExpandProperty OwningProcess -Unique | \
-            ForEach-Object { if ($_ -gt 4) { $p = Get-Process -Id $_ -ErrorAction SilentlyContinue; if ($p -and $p.ProcessName -notin @('svchost','tailscaled','System')) { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue } } }; \
+            ForEach-Object { if ($_ -gt 4 -and $_ -ne $PID) { $p = Get-Process -Id $_ -ErrorAction SilentlyContinue; if ($p -and $p.ProcessName -notin @('svchost','tailscaled','System')) { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue } } }; \
             Get-Process -Name 'llama-server','tintero','tintero-server','tintero-qwen4' -ErrorAction SilentlyContinue | \
             Stop-Process -Force -ErrorAction SilentlyContinue; \
             Get-CimInstance Win32_Process -Filter \"Name='python.exe' OR Name='pythonw.exe' OR Name='powershell.exe' OR Name='pwsh.exe'\" -ErrorAction SilentlyContinue | \
-            Where-Object { $_.CommandLine -like '*tintero.py*' -or $_.CommandLine -like '*tintero-qwen4.ps1*' } | \
+            Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and ($_.CommandLine -match '(?i)(?:^|[\\s\\\\/\"''])tintero(?:\\.py|-qwen4\\.ps1)(?:$|[\\s\"''])') } | \
             ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }";
         let _ = Command::new("powershell.exe")
             .args(["-NoProfile", "-Command", cmd])
@@ -475,7 +475,7 @@ impl LocalAiManager {
         {
             return running;
         }
-        let cmd = "$p = Get-CimInstance Win32_Process -Filter \"Name='python.exe' OR Name='pythonw.exe' OR Name='powershell.exe' OR Name='pwsh.exe'\" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like '*tintero.py*' -or $_.CommandLine -like '*tintero-qwen4.ps1*' } | Select-Object -First 1; if ($p) { '1' }";
+        let cmd = "$p = Get-CimInstance Win32_Process -Filter \"Name='python.exe' OR Name='pythonw.exe' OR Name='powershell.exe' OR Name='pwsh.exe'\" -ErrorAction SilentlyContinue | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and ($_.CommandLine -match '(?i)(?:^|[\\s\\\\/\"''])tintero(?:\\.py|-qwen4\\.ps1)(?:$|[\\s\"''])') } | Select-Object -First 1; if ($p) { '1' }";
         let running = Command::new("powershell.exe")
             .args(["-NoProfile", "-Command", cmd])
             .creation_flags(CREATE_NO_WINDOW)
