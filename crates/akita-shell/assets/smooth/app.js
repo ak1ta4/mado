@@ -1900,7 +1900,6 @@
       renderLocalAi();
     }, 1800);
   }
-  $('ai-refresh').addEventListener('click', () => send('refreshQuotas'));
   $('lai-master-toggle').addEventListener('change', (e) => {
     triggerLocalAiAction(e.target.checked ? 'start' : 'stop');
   });
