@@ -1625,3 +1625,11 @@ notch.onAskHotkey(() => {
 });
 lsLoadIndex();
 notch.config().then((c) => { $('lsKey').textContent = (c && c.launcherHotkey) || 'Alt+S'; });
+
+if ($('madoViewGaming')) {
+  $('madoViewGaming').onclick = async (e) => {
+    e.stopPropagation();
+    const next = await notch.gamingModeToggle();
+    renderGamingMode(next);
+  };
+}

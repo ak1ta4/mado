@@ -125,7 +125,7 @@
           <div class="actions">
             <button class="action" data-uri="ms-screenclip:"><i data-icon="shot"></i><span>Captura</span></button>
             <button class="action" id="themeBtn"><i data-icon="moon"></i><span>Tema</span></button>
-            <button class="action" data-view="power"><i data-icon="bolt"></i><span id="planLabel">Energía</span></button>
+            <button class="action" data-view="power"><i data-icon="gear"></i><span>Mado</span></button>
             <button class="action" id="quickTask"><i data-icon="alarm"></i><span>Recordar</span></button>
           </div>
         </div>
@@ -185,22 +185,27 @@
           <button class="tile" data-wallpaper="next"><i data-icon="spark"></i><span>Siguiente fondo</span></button>
           <button class="tile" data-wallpaper="pick"><i data-icon="folder"></i><span>Carpeta de fondos</span></button>
           <button class="tile" data-power="restart-mado"><i data-icon="restart"></i><span>Reiniciar Mado</span></button>
-          <button class="tile" data-view="power"><i data-icon="power"></i><span>Energía</span></button>
+          <button class="tile" data-view="power"><i data-icon="gear"></i><span>Mado</span></button>
         </div>
       </section>
 
       <!-- Energía -->
       <section class="view" data-name="power">
-        <div class="sub-head"><button class="icon-btn" data-view="main"><i data-icon="left"></i></button><span>Energía</span></div>
-        <div class="tiles power">
-          <button class="tile" data-power="lock"><i data-icon="lock"></i><span>Bloquear</span></button>
-          <button class="tile" data-power="sleep"><i data-icon="moon"></i><span>Suspender</span></button>
-          <button class="tile" data-power="signout"><i data-icon="out"></i><span>Cerrar sesión</span></button>
-          <button class="tile danger" data-power="restart"><i data-icon="restart"></i><span>Reiniciar</span></button>
-          <button class="tile danger" data-power="shutdown"><i data-icon="power"></i><span>Apagar</span></button>
+        <div class="sub-head"><button class="icon-btn" data-view="main"><i data-icon="left"></i></button><span>Mado · Entorno</span></div>
+        <div class="mado-theme-row" style="margin-bottom:10px;padding:10px 12px;">
+          <span class="mado-theme-lbl">Tema de Mado</span>
+          <div class="mado-theme-pills">
+            <button class="mado-pill" data-power="switch-islands">Islands</button>
+            <button class="mado-pill on" type="button">Notch</button>
+          </div>
         </div>
-        <div class="plan-title">Plan de energía</div>
-        <div class="plans" id="plans"></div>
+        <div class="tiles">
+          <button class="tile" id="madoViewGaming"><i data-icon="game"></i><span>Modo Juego</span></button>
+          <button class="tile" data-power="toggle-autostart"><i data-icon="power"></i><span>Iniciar con Windows</span></button>
+          <button class="tile" data-wallpaper="next"><i data-icon="spark"></i><span>Siguiente fondo</span></button>
+          <button class="tile" data-power="restart-mado"><i data-icon="restart"></i><span>Reiniciar Mado</span></button>
+        </div>
+        <div class="plans" id="plans" hidden></div>
       </section>
     </div>
   </div>
