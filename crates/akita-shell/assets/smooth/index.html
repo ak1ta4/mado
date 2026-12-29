@@ -207,15 +207,21 @@
         <div class="cal-head">
           <span id="cal-month" class="cal-month">Diciembre 2026</span>
           <div class="cal-nav">
-            <button id="cal-prev" class="cal-nav-btn">‹</button>
-            <button id="cal-today" class="cal-nav-btn sm">•</button>
-            <button id="cal-next" class="cal-nav-btn">›</button>
+            <button id="cal-jump-today" class="sec-filter hidden" type="button" title="Ir al mes actual">Hoy</button>
+            <button id="cal-prev" class="cal-nav-btn" type="button" title="Mes anterior">‹</button>
+            <button id="cal-today" class="cal-nav-btn sm" type="button" title="Expandir varios meses">•</button>
+            <button id="cal-next" class="cal-nav-btn" type="button" title="Mes siguiente">›</button>
           </div>
         </div>
-        <div class="cal-dow">
+        <div id="cal-dow" class="cal-dow">
           <span>Lu</span><span>Ma</span><span>Mi</span><span>Ju</span><span>Vi</span><span>Sá</span><span>Do</span>
         </div>
         <div id="cal-grid" class="cal-grid"></div>
+        <div id="cal-multi" class="cal-multi hidden"></div>
+        <div id="cal-multi-foot" class="cal-multi-foot hidden">
+          <span id="cal-multi-info" class="cal-multi-info"></span>
+          <button id="cal-multi-open-day" class="sec-filter" type="button">Ver recordatorios →</button>
+        </div>
       </div>
 
       <!-- Col 3: Recordatorios con fecha, hora, edición, reordenado y modo ampliado -->

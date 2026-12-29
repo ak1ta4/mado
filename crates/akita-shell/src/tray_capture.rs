@@ -17,10 +17,15 @@ use windows::Win32::Graphics::Gdi::{
     MONITORINFO, MonitorFromPoint, MonitorFromWindow,
 };
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Memory::{
+    MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAllocEx, VirtualFreeEx,
+};
 use windows::Win32::System::Threading::{
     AttachThreadInput, GetCurrentThreadId, OpenProcess, PROCESS_NAME_WIN32,
-    PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_OPERATION, PROCESS_VM_READ,
+    QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VK_LWIN, VK_RWIN, keybd_event,
@@ -30,17 +35,18 @@ use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW,
     DestroyWindow, DispatchMessageW, FindWindowExW, GW_HWNDPREV, GWL_EXSTYLE, GetClassNameW,
     GetCursorPos, GetForegroundWindow, GetMessageW, GetWindow, GetWindowLongW, GetWindowRect,
-    GetWindowThreadProcessId, HICON, HWND_BROADCAST, HWND_TOPMOST, IsWindow, IsWindowVisible, MSG,
-    MSGFLT_ALLOW, PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
-    SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageTimeoutW,
-    SendNotifyMessageW, SetForegroundWindow, SetTimer, SetWindowPos, TranslateMessage, WM_COMMAND,
-    WM_COPYDATA, WM_DESTROY, WM_DISPLAYCHANGE, WM_SETTINGCHANGE, WM_SYSCOMMAND, WM_TIMER,
-    WNDCLASSEXW, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    GetWindowTextW, GetWindowThreadProcessId, HICON, HWND_BROADCAST, HWND_MESSAGE, HWND_TOPMOST,
+    IsWindow, IsWindowVisible, MSG, MSGFLT_ALLOW, PostMessageW, PostQuitMessage, RegisterClassExW,
+    RegisterWindowMessageW, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SendMessageTimeoutW, SendNotifyMessageW, SetForegroundWindow, SetTimer, SetWindowPos,
+    TranslateMessage, WM_COMMAND, WM_COPYDATA, WM_DESTROY, WM_DISPLAYCHANGE, WM_SETTINGCHANGE,
+    WM_SYSCOMMAND, WM_TIMER, WNDCLASSEXW, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{GUID, PWSTR, w};
 
 use akita_win32::hicon_to_premultiplied_bgra;
-use crate::icon_extract::hicon_to_png_data_url;
+use crate::icon_extract::{file_icon_data_url, hicon_to_png_data_url};
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -140,19 +146,19 @@ fn is_empty_guid(g: GUID) -> bool {
     g.data1 == 0 && g.data2 == 0 && g.data3 == 0 && g.data4 == [0; 8]
 }
 
-fn process_name_for_hwnd(hwnd: HWND) -> String {
+fn process_info_for_hwnd(hwnd: HWND) -> (String, String) {
     let mut pid = 0u32;
     // SAFETY: `GetWindowThreadProcessId` writes the process ID into `pid`.
     unsafe {
         GetWindowThreadProcessId(hwnd, Some(&raw mut pid));
     }
     if pid == 0 {
-        return String::new();
+        return (String::new(), String::new());
     }
     // SAFETY: Opens process with limited query rights and closes the handle before returning.
     unsafe {
         let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
-            return String::new();
+            return (String::new(), String::new());
         };
         let mut buf = [0u16; 512];
         let mut len = buf.len() as u32;
@@ -165,15 +171,32 @@ fn process_name_for_hwnd(hwnd: HWND) -> String {
         .is_ok();
         let _ = CloseHandle(handle);
         if !ok || len == 0 {
-            return String::new();
+            return (String::new(), String::new());
         }
         let full = String::from_utf16_lossy(&buf[..len as usize]);
-        std::path::Path::new(&full)
+        let stem = std::path::Path::new(&full)
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("")
-            .to_owned()
+            .to_owned();
+        (stem, full)
     }
+}
+
+fn process_name_for_hwnd(hwnd: HWND) -> String {
+    process_info_for_hwnd(hwnd).0
+}
+
+fn window_text_for_hwnd(hwnd: HWND) -> String {
+    let mut buf = [0u16; 128];
+    // SAFETY: `buf` is a valid mutable UTF-16 buffer for `GetWindowTextW`.
+    let len = unsafe { GetWindowTextW(hwnd, &mut buf) };
+    if len <= 0 {
+        return String::new();
+    }
+    String::from_utf16_lossy(&buf[..len as usize])
+        .trim()
+        .to_owned()
 }
 
 /// Raw tray item with premultiplied BGRA pixels for native Direct2D rendering.
@@ -645,6 +668,288 @@ fn keep_on_top(proxy: HWND) {
     ensure_tray_zorder(proxy, real);
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct TbButton64 {
+    i_bitmap: i32,
+    id_command: i32,
+    fs_state: u8,
+    fs_style: u8,
+    b_reserved: [u8; 6],
+    dw_data: usize,
+    i_string: isize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct ExplorerTrayData64 {
+    hwnd: usize,
+    uid: u32,
+    callback_msg: u32,
+    reserved: [u32; 2],
+    h_icon: usize,
+}
+
+fn find_explorer_notification_toolbars(real_tray: HWND) -> Vec<HWND> {
+    let mut toolbars = Vec::new();
+    // SAFETY: Enumerates standard Explorer notification `ToolbarWindow32` child windows.
+    unsafe {
+        if !real_tray.is_invalid()
+            && let Ok(notify) = FindWindowExW(real_tray, None, w!("TrayNotifyWnd"), None)
+            && !notify.is_invalid()
+        {
+            if let Ok(pager) = FindWindowExW(notify, None, w!("SysPager"), None)
+                && !pager.is_invalid()
+                && let Ok(tb) = FindWindowExW(pager, None, w!("ToolbarWindow32"), None)
+                && !tb.is_invalid()
+            {
+                toolbars.push(tb);
+            }
+            if let Ok(tb) = FindWindowExW(notify, None, w!("ToolbarWindow32"), None)
+                && !tb.is_invalid()
+                && !toolbars.contains(&tb)
+            {
+                toolbars.push(tb);
+            }
+        }
+        if let Ok(overflow) = FindWindowExW(None, None, w!("NotifyIconOverflowWindow"), None)
+            && !overflow.is_invalid()
+            && let Ok(tb) = FindWindowExW(overflow, None, w!("ToolbarWindow32"), None)
+            && !tb.is_invalid()
+            && !toolbars.contains(&tb)
+        {
+            toolbars.push(tb);
+        }
+    }
+    toolbars
+}
+
+fn scrape_explorer_toolbars() {
+    const TB_GETBUTTON: u32 = 0x0417;
+    const TB_BUTTONCOUNT: u32 = 0x0418;
+
+    let Some(st) = shared() else {
+        return;
+    };
+    let real = HWND(st.real_tray.load(Ordering::Acquire) as *mut std::ffi::c_void);
+    let toolbars = find_explorer_notification_toolbars(real);
+    if toolbars.is_empty() {
+        return;
+    }
+
+    let mut changed = false;
+    for tb in toolbars {
+        // SAFETY: Reads `TBBUTTON` / `TRAYDATA` structs from Explorer's notification toolbar
+        // to capture pre-existing icons (e.g. Riot Vanguard, Windows Security, Mado) that do not
+        // re-send `NIM_ADD` on `TaskbarCreated`.
+        unsafe {
+            let mut count_raw = 0usize;
+            if SendMessageTimeoutW(
+                tb,
+                TB_BUTTONCOUNT,
+                WPARAM(0),
+                LPARAM(0),
+                SMTO_ABORTIFHUNG,
+                500,
+                Some(&raw mut count_raw),
+            )
+            .0 == 0
+            {
+                continue;
+            }
+            let count = count_raw.min(256);
+            if count == 0 {
+                continue;
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(tb, Some(&raw mut pid));
+            if pid == 0 {
+                continue;
+            }
+            let Ok(proc_handle) = OpenProcess(PROCESS_VM_READ | PROCESS_VM_OPERATION, false, pid)
+            else {
+                continue;
+            };
+            let remote_buf = VirtualAllocEx(
+                proc_handle,
+                None,
+                size_of::<TbButton64>(),
+                MEM_COMMIT | MEM_RESERVE,
+                PAGE_READWRITE,
+            );
+            if remote_buf.is_null() {
+                let _ = CloseHandle(proc_handle);
+                continue;
+            }
+
+            for idx in 0..count {
+                let mut ok_btn = 0usize;
+                if SendMessageTimeoutW(
+                    tb,
+                    TB_GETBUTTON,
+                    WPARAM(idx),
+                    LPARAM(remote_buf as isize),
+                    SMTO_ABORTIFHUNG,
+                    300,
+                    Some(&raw mut ok_btn),
+                )
+                .0 == 0
+                    || ok_btn == 0
+                {
+                    continue;
+                }
+
+                let mut btn = TbButton64::default();
+                let mut read_n = 0usize;
+                if ReadProcessMemory(
+                    proc_handle,
+                    remote_buf,
+                    (&raw mut btn).cast(),
+                    size_of::<TbButton64>(),
+                    Some(&raw mut read_n),
+                )
+                .is_err()
+                    || btn.dw_data == 0
+                {
+                    continue;
+                }
+
+                let mut tdata = ExplorerTrayData64::default();
+                if ReadProcessMemory(
+                    proc_handle,
+                    btn.dw_data as *const std::ffi::c_void,
+                    (&raw mut tdata).cast(),
+                    size_of::<ExplorerTrayData64>(),
+                    Some(&raw mut read_n),
+                )
+                .is_err()
+                {
+                    continue;
+                }
+
+                let hwnd_u32 = tdata.hwnd as u32;
+                if hwnd_u32 == 0 {
+                    continue;
+                }
+                let icon_hwnd = u32_to_hwnd(hwnd_u32);
+                if !IsWindow(icon_hwnd).as_bool() {
+                    continue;
+                }
+
+                let mut tip = String::new();
+                if btn.i_string > 0x10000 {
+                    let mut tip_buf = [0u16; 128];
+                    if ReadProcessMemory(
+                        proc_handle,
+                        btn.i_string as *const std::ffi::c_void,
+                        tip_buf.as_mut_ptr().cast(),
+                        size_of::<[u16; 128]>(),
+                        Some(&raw mut read_n),
+                    )
+                    .is_ok()
+                    {
+                        utf16_slice_to_string(&tip_buf).trim().clone_into(&mut tip);
+                    }
+                }
+
+                let (exe, full_path) = process_info_for_hwnd(icon_hwnd);
+                if tip.is_empty() {
+                    tip = window_text_for_hwnd(icon_hwnd);
+                }
+
+                let hicon = HICON(tdata.h_icon as *mut std::ffi::c_void);
+                let png = if tdata.h_icon != 0 {
+                    hicon_to_png_data_url(hicon)
+                } else {
+                    None
+                }
+                .or_else(|| {
+                    (!full_path.is_empty())
+                        .then(|| file_icon_data_url(&full_path))
+                        .flatten()
+                })
+                .unwrap_or_default();
+                let bgra = if tdata.h_icon != 0 {
+                    hicon_to_premultiplied_bgra(hicon)
+                } else {
+                    None
+                };
+
+                let default_key = format!("{hwnd_u32:X}:{}", tdata.uid);
+                if let Ok(mut icons) = st.icons.lock() {
+                    let existing_key = icons
+                        .iter()
+                        .find(|(_, o)| o.hwnd == hwnd_u32 && o.uid == tdata.uid)
+                        .map(|(k, _)| k.clone());
+                    let key = existing_key.unwrap_or(default_key);
+                    let entry = icons.entry(key).or_insert_with(|| {
+                        let pin = if !exe.is_empty() {
+                            format!("{}:{}", exe.to_ascii_lowercase(), tdata.uid)
+                        } else if !tip.is_empty() {
+                            format!("tip:{}:{}", tip.to_ascii_lowercase(), tdata.uid)
+                        } else {
+                            format!("hwnd:{hwnd_u32:X}:{}", tdata.uid)
+                        };
+                        changed = true;
+                        CapturedIcon {
+                            hwnd: hwnd_u32,
+                            uid: tdata.uid,
+                            cb: tdata.callback_msg,
+                            version: 0,
+                            tip: tip.clone(),
+                            png: png.clone(),
+                            bgra: bgra.clone(),
+                            exe: exe.clone(),
+                            pin,
+                            hidden: false,
+                            guid: GUID::default(),
+                        }
+                    });
+                    if entry.cb == 0 && tdata.callback_msg != 0 {
+                        entry.cb = tdata.callback_msg;
+                        changed = true;
+                    }
+                    if entry.tip.is_empty() && !tip.is_empty() {
+                        entry.tip = tip;
+                        changed = true;
+                    }
+                    if entry.exe.is_empty() && !exe.is_empty() {
+                        entry.exe = exe;
+                        changed = true;
+                    }
+                    if entry.png.is_empty() && !png.is_empty() {
+                        entry.png = png;
+                        changed = true;
+                    }
+                    if entry.bgra.is_none() && bgra.is_some() {
+                        entry.bgra = bgra;
+                        changed = true;
+                    }
+                }
+            }
+
+            let _ = VirtualFreeEx(proc_handle, remote_buf, 0, MEM_RELEASE);
+            let _ = CloseHandle(proc_handle);
+        }
+    }
+
+    if changed {
+        notify_tray_changed(st);
+    }
+}
+
+fn notify_tray_changed(st: &SharedTray) {
+    st.dirty.store(true, Ordering::Release);
+    let target_raw = st.notify_hwnd.load(Ordering::Relaxed);
+    if target_raw != 0 {
+        let target = HWND(target_raw as *mut std::ffi::c_void);
+        // SAFETY: Thread-safe wakeup to the main UI thread.
+        unsafe {
+            let _ = PostMessageW(target, st.notify_msg, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
 fn trigger_rescan() {
     let Some(st) = shared() else {
         return;
@@ -655,11 +960,26 @@ fn trigger_rescan() {
     }
     let proxy = HWND(raw as *mut std::ffi::c_void);
     keep_on_top(proxy);
-    // SAFETY: Broadcasts standard `TaskbarCreated` message so apps re-register their tray icons.
+    scrape_explorer_toolbars();
+    // SAFETY: Broadcasts standard `TaskbarCreated` to both top-level windows AND `HWND_MESSAGE`
+    // message-only windows so all tray apps (including Electron, Qt, Rust, Vanguard) re-register.
     unsafe {
         let msg = RegisterWindowMessageW(w!("TaskbarCreated"));
         if msg != 0 {
             let _ = SendNotifyMessageW(HWND_BROADCAST, msg, WPARAM(0), LPARAM(0));
+            let mut msg_win = HWND::default();
+            for _ in 0..512 {
+                let Ok(next) = FindWindowExW(HWND_MESSAGE, msg_win, None, None) else {
+                    break;
+                };
+                if next.is_invalid() || next == msg_win {
+                    break;
+                }
+                msg_win = next;
+                if msg_win != proxy {
+                    let _ = PostMessageW(msg_win, msg, WPARAM(0), LPARAM(0));
+                }
+            }
         }
     }
 }
@@ -879,12 +1199,14 @@ fn on_notify_copydata(cds: &COPYDATASTRUCT) {
         match td.msg {
             0 | 1 => {
                 // NIM_ADD / NIM_MODIFY
+                let (exe_now, full_path_now) = process_info_for_hwnd(u32_to_hwnd(n.hwnd));
                 let entry = icons.entry(key).or_insert_with(|| {
-                    let exe = process_name_for_hwnd(u32_to_hwnd(n.hwnd));
                     let pin = if by_guid {
                         format_guid(n.guid_item)
+                    } else if !exe_now.is_empty() {
+                        format!("{}:{}", exe_now.to_ascii_lowercase(), n.uid)
                     } else {
-                        format!("{}:{}", exe.to_ascii_lowercase(), n.uid)
+                        format!("hwnd:{:X}:{}", n.hwnd, n.uid)
                     };
                     CapturedIcon {
                         hwnd: n.hwnd,
@@ -894,7 +1216,7 @@ fn on_notify_copydata(cds: &COPYDATASTRUCT) {
                         tip: String::new(),
                         png: String::new(),
                         bgra: None,
-                        exe,
+                        exe: exe_now.clone(),
                         pin,
                         hidden: false,
                         guid: n.guid_item,
@@ -903,11 +1225,17 @@ fn on_notify_copydata(cds: &COPYDATASTRUCT) {
                 if n.hwnd != 0 {
                     entry.hwnd = n.hwnd;
                 }
+                if entry.exe.is_empty() && !exe_now.is_empty() {
+                    entry.exe = exe_now;
+                }
                 if (n.u_flags & 0x01) != 0 {
                     entry.cb = n.u_callback_message;
                 }
                 if (n.u_flags & 0x04) != 0 {
                     entry.tip = utf16_slice_to_string(&n.sz_tip);
+                }
+                if entry.tip.is_empty() && entry.exe.is_empty() && n.hwnd != 0 {
+                    entry.tip = window_text_for_hwnd(u32_to_hwnd(n.hwnd));
                 }
                 if (n.u_flags & 0x08) != 0 {
                     entry.hidden = (n.dw_state & n.dw_state_mask & 0x1) != 0;
@@ -921,6 +1249,11 @@ fn on_notify_copydata(cds: &COPYDATASTRUCT) {
                     if let Some(bgra) = hicon_to_premultiplied_bgra(u32_to_hicon(n.h_icon)) {
                         entry.bgra = Some(bgra);
                     }
+                }
+                if entry.png.is_empty() && !full_path_now.is_empty()
+                    && let Some(png) = file_icon_data_url(&full_path_now)
+                {
+                    entry.png = png;
                 }
                 changed = true;
             }
@@ -941,15 +1274,7 @@ fn on_notify_copydata(cds: &COPYDATASTRUCT) {
     }
 
     if changed {
-        st.dirty.store(true, Ordering::Release);
-        let target_raw = st.notify_hwnd.load(Ordering::Relaxed);
-        if target_raw != 0 {
-            let target = HWND(target_raw as *mut std::ffi::c_void);
-            // SAFETY: Thread-safe wakeup to the main UI thread.
-            unsafe {
-                let _ = PostMessageW(target, st.notify_msg, WPARAM(0), LPARAM(0));
-            }
-        }
+        notify_tray_changed(st);
     }
 }
 
@@ -996,9 +1321,6 @@ fn snapshot_raw_items() -> Vec<TrayRawItem> {
             if ic.hidden || !alive {
                 continue;
             }
-            if ic.exe.eq_ignore_ascii_case("mado") {
-                continue;
-            }
             list.push(TrayRawItem {
                 key: key.clone(),
                 tip: ic.tip.clone(),
@@ -1015,7 +1337,7 @@ fn snapshot_json() -> Value {
     let Some(st) = shared() else {
         return Value::Array(Vec::new());
     };
-    let mut list = Vec::new();
+    let mut items: Vec<(String, String, Value)> = Vec::new();
     if let Ok(icons) = st.icons.lock() {
         for (key, ic) in icons.iter() {
             // SAFETY: `IsWindow` safely checks if the owning app window still exists.
@@ -1023,19 +1345,21 @@ fn snapshot_json() -> Value {
             if ic.hidden || !alive {
                 continue;
             }
-            if ic.exe.eq_ignore_ascii_case("mado") {
-                continue;
-            }
-            list.push(json!({
-                "key": key,
-                "pin": ic.pin,
-                "tip": ic.tip,
-                "exe": ic.exe,
-                "icon": ic.png,
-            }));
+            items.push((
+                ic.exe.to_ascii_lowercase(),
+                key.clone(),
+                json!({
+                    "key": key,
+                    "pin": ic.pin,
+                    "tip": ic.tip,
+                    "exe": ic.exe,
+                    "icon": ic.png,
+                }),
+            ));
         }
     }
-    Value::Array(list)
+    items.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    Value::Array(items.into_iter().map(|(_, _, v)| v).collect())
 }
 
 fn click_tray_icon(key: &str, button: &str) {

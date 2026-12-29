@@ -556,6 +556,7 @@ button { cursor: pointer; }
   display: inline-flex; align-items: center; justify-content: center;
 }
 .cal-nav-btn:hover { color: var(--text); border-color: var(--border-strong); }
+.cal-nav-btn.active { color: var(--gold); border-color: rgba(221,153,88,0.45); background: var(--gold-soft); }
 .cal-dow {
   display: grid; grid-template-columns: repeat(7, 1fr);
   text-align: center; font-size: 10.5px; color: var(--text-muted);
@@ -582,6 +583,45 @@ button { cursor: pointer; }
   background: var(--gold);
 }
 .cal-cell.today.has-due::after { background: #0a0a0d; }
+
+/* Large / Multi-month Expanded Calendar Mode inside Resumen */
+.resumen-grid.cal-large { grid-template-columns: 1fr; }
+.resumen-grid.cal-large .resumen-left,
+.resumen-grid.cal-large .resumen-todos { display: none; }
+.resumen-grid.cal-large .resumen-cal { padding: 14px 16px; }
+.resumen-grid.cal-large .cal-month { font-size: 14px; }
+.resumen-grid.cal-large #cal-dow,
+.resumen-grid.cal-large #cal-grid { display: none; }
+.cal-multi {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.cal-mini-card {
+  background: var(--bg-card-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 9px 10px 8px;
+}
+.cal-mini-card.current-month { border-color: rgba(221,153,88,0.35); }
+.cal-mini-title {
+  font-size: 11.5px; font-weight: 600; color: var(--text);
+  margin-bottom: 6px; display: flex; align-items: center; justify-content: space-between;
+}
+.cal-mini-year { font-family: var(--mono); font-size: 10px; color: var(--text-muted); font-weight: 400; }
+.cal-mini-dow {
+  display: grid; grid-template-columns: repeat(7, 1fr);
+  text-align: center; font-size: 9.5px; color: var(--text-muted);
+  margin-bottom: 4px;
+}
+.cal-mini-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.cal-mini-grid .cal-cell { width: 24px; height: 24px; font-size: 10.5px; }
+.cal-mini-grid .cal-cell.has-due::after { width: 3.5px; height: 3.5px; bottom: 1.5px; }
+.cal-multi-foot {
+  margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border);
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.cal-multi-info { font-size: 11.5px; color: var(--text-sec); }
 
 /* Todos & Reminders */
 .resumen-todos { display: flex; flex-direction: column; }
@@ -690,7 +730,13 @@ button { cursor: pointer; }
   padding: 16px;
   display: flex; flex-direction: column; align-items: center; gap: 12px;
 }
-.donut-wrap { position: relative; width: 108px; height: 108px; }
+.ai-donuts-pair {
+  display: flex; align-items: center; justify-content: center; gap: 22px; width: 100%;
+}
+.donut-item {
+  display: flex; flex-direction: column; align-items: center; gap: 5px;
+}
+.donut-wrap { position: relative; width: 96px; height: 96px; }
 .donut-svg { width: 100%; height: 100%; transform: rotate(-90deg); }
 .donut-bg { fill: none; stroke: rgba(255,255,255,0.065); stroke-width: 8; }
 .donut-fg { fill: none; stroke-width: 8; stroke-linecap: round; transition: stroke-dashoffset 240ms ease; }
@@ -698,8 +744,9 @@ button { cursor: pointer; }
   position: absolute; inset: 0;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
 }
-.donut-pct { font-family: var(--mono); font-size: 22px; font-weight: 700; color: var(--text); }
-.donut-sub { font-size: 10px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.06em; }
+.donut-pct { font-family: var(--mono); font-size: 19px; font-weight: 700; color: var(--text); line-height: 1.1; }
+.donut-sub { font-family: var(--mono); font-size: 9.5px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.08em; margin-top: 2px; }
+.donut-caption { font-size: 11px; color: var(--text-sec); letter-spacing: 0.02em; }
 .ai-prov-title { display: flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 600; }
 .ai-win-rows { width: 100%; display: flex; flex-direction: column; gap: 7px; padding-top: 8px; border-top: 1px solid var(--border); }
 .ai-win-row { display: flex; align-items: center; justify-content: space-between; font-size: 12px; }

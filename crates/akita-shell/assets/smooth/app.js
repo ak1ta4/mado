@@ -16,6 +16,7 @@
   let selectedDayKey = ''; // 'YYYY-MM-DD' when user clicks a day on the calendar
   let editingTodoId = '';
   let todosLarge = false;
+  let calLarge = false;
   const firedReminders = new Set();
   let searchSeq = 0;
   let searchItems = [];
@@ -807,6 +808,11 @@
           const im = document.createElement('img');
           im.src = t.icon;
           b.appendChild(im);
+        } else {
+          const ph = document.createElement('span');
+          ph.className = 'tray-fallback-dot';
+          ph.textContent = (tipText[0] || '•').toUpperCase();
+          b.appendChild(ph);
         }
         b.addEventListener('click', (e) => {
           const r = b.getBoundingClientRect();
@@ -875,30 +881,12 @@
     return `${Number(parts[2])} ${mon}${hm ? ' · ' + hm : ''}`;
   }
 
-  function renderCalendar() {
-    const months = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
-    const y = calDate.getFullYear();
-    const m = calDate.getMonth();
-    $('cal-month').textContent = `${months[m]} ${y}`;
-
-    const todoList = (state && state.todos && Array.isArray(state.todos.todos)) ? state.todos.todos : [];
-    const dueDays = new Set(todoList.filter((t) => !t.done && t.due && t.due.length >= 10).map((t) => t.due.slice(0, 10)));
-
-    const today = new Date();
-    const todayKey = dateKey(today.getFullYear(), today.getMonth(), today.getDate());
+  function buildMonthCells(y, m, todayKey, dueDays) {
+    const frag = document.createDocumentFragment();
     const first = new Date(y, m, 1);
     const startDow = (first.getDay() + 6) % 7;
     const daysInMon = new Date(y, m + 1, 0).getDate();
     const daysInPrev = new Date(y, m, 0).getDate();
-
-    const grid = $('cal-grid');
-    const calSig = `${y}-${m}-${todayKey}-${selectedDayKey}-${[...dueDays].sort().join(',')}`;
-    if (grid.dataset.sig === calSig) {
-      updateDuePickerChip();
-      return;
-    }
-    grid.dataset.sig = calSig;
-    grid.innerHTML = '';
     for (let i = 0; i < 42; i++) {
       let cy = y, cm = m, dayNum, other = false;
       if (i < startDow) {
@@ -921,9 +909,100 @@
         selectedDayKey = selectedDayKey === dk ? '' : dk;
         renderCalendar();
         renderTodos(state && state.todos);
+        if (calLarge) syncHubHeight(true);
       });
-      grid.appendChild(cell);
+      frag.appendChild(cell);
     }
+    return frag;
+  }
+
+  function renderCalendar() {
+    const months = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
+    const y = calDate.getFullYear();
+    const m = calDate.getMonth();
+
+    const todoList = (state && state.todos && Array.isArray(state.todos.todos)) ? state.todos.todos : [];
+    const dueDays = new Set(todoList.filter((t) => !t.done && t.due && t.due.length >= 10).map((t) => t.due.slice(0, 10)));
+
+    const today = new Date();
+    const todayKey = dateKey(today.getFullYear(), today.getMonth(), today.getDate());
+    const todayY = today.getFullYear();
+    const todayM = today.getMonth();
+    const calSig = `${calLarge ? 'multi' : 'single'}-${y}-${m}-${todayKey}-${selectedDayKey}-${[...dueDays].sort().join(',')}`;
+
+    const multi = $('cal-multi');
+    const multiFoot = $('cal-multi-foot');
+    const jumpToday = $('cal-jump-today');
+
+    if (calLarge) {
+      const endDate = new Date(y, m + 5, 1);
+      const ey = endDate.getFullYear();
+      const em = endDate.getMonth();
+      $('cal-month').textContent = ey === y
+        ? `${months[m]} — ${months[em]} ${y}`
+        : `${months[m]} ${y} — ${months[em]} ${ey}`;
+      if (jumpToday) jumpToday.classList.remove('hidden');
+      if (multi) multi.classList.remove('hidden');
+
+      if (multi && multi.dataset.sig !== calSig) {
+        multi.dataset.sig = calSig;
+        multi.innerHTML = '';
+        const dows = ['L','M','X','J','V','S','D'];
+        for (let offset = 0; offset < 6; offset++) {
+          const d = new Date(y, m + offset, 1);
+          const my = d.getFullYear();
+          const mm = d.getMonth();
+          const card = document.createElement('div');
+          card.className = `cal-mini-card${my === todayY && mm === todayM ? ' current-month' : ''}`;
+
+          const hdr = document.createElement('div');
+          hdr.className = 'cal-mini-title';
+          hdr.innerHTML = `<span>${months[mm]}</span><span class="cal-mini-year">${my}</span>`;
+          card.appendChild(hdr);
+
+          const dowEl = document.createElement('div');
+          dowEl.className = 'cal-mini-dow';
+          dowEl.innerHTML = dows.map((ch) => `<span>${ch}</span>`).join('');
+          card.appendChild(dowEl);
+
+          const mGrid = document.createElement('div');
+          mGrid.className = 'cal-mini-grid';
+          mGrid.appendChild(buildMonthCells(my, mm, todayKey, dueDays));
+          card.appendChild(mGrid);
+
+          multi.appendChild(card);
+        }
+      }
+
+      if (multiFoot) {
+        if (selectedDayKey) {
+          const dayItems = todoList.filter((t) => !t.done && (t.due || '').startsWith(selectedDayKey));
+          $('cal-multi-info').textContent = dayItems.length
+            ? `${fmtDueBadge(selectedDayKey)} · ${dayItems.length} recordatorio${dayItems.length === 1 ? '' : 's'} pendiente${dayItems.length === 1 ? '' : 's'}`
+            : `${fmtDueBadge(selectedDayKey)} · Sin recordatorios pendientes`;
+          multiFoot.classList.remove('hidden');
+        } else {
+          multiFoot.classList.add('hidden');
+        }
+      }
+
+      updateDuePickerChip();
+      return;
+    }
+
+    $('cal-month').textContent = `${months[m]} ${y}`;
+    if (jumpToday) jumpToday.classList.add('hidden');
+    if (multi) multi.classList.add('hidden');
+    if (multiFoot) multiFoot.classList.add('hidden');
+
+    const grid = $('cal-grid');
+    if (grid.dataset.sig === calSig) {
+      updateDuePickerChip();
+      return;
+    }
+    grid.dataset.sig = calSig;
+    grid.innerHTML = '';
+    grid.appendChild(buildMonthCells(y, m, todayKey, dueDays));
     updateDuePickerChip();
   }
 
@@ -1080,25 +1159,37 @@
   function renderAiQuotas() {
     if (!state) return;
     const q = state.quotas || {};
+    const agyWindows = (q.agyWindows && q.agyWindows.length) ? q.agyWindows : [
+      { label: '7d', used: q.agy7d, reset: '' },
+      { label: '5h', used: q.agy5h, reset: '' },
+    ];
+    const ocWindows = (q.ocWindows && q.ocWindows.length) ? q.ocWindows : [
+      { label: '7d', used: q.oc7d, reset: '' },
+      { label: '5h', used: q.oc5h, reset: '' },
+      { label: '30d', used: q.oc30d, reset: '' },
+    ];
+    const pickWin = (wins, re, fallback) => {
+      const found = wins.find((w) => re.test(String(w.label || '')));
+      return found && found.used != null ? found.used : fallback;
+    };
     const cards = [
       {
         name: 'Antigravity',
         accent: 'var(--aqua)',
-        primary: q.agy5h != null ? q.agy5h : q.agy7d,
-        windows: (q.agyWindows && q.agyWindows.length) ? q.agyWindows : [
-          { label: '5h', used: q.agy5h, reset: '' },
-          { label: '7d', used: q.agy7d, reset: '' },
+        rings: [
+          { short: '7d', caption: 'Semanal', value: pickWin(agyWindows, /7d|seman|week/i, q.agy7d) },
+          { short: '5h', caption: '5 horas', value: pickWin(agyWindows, /5h/i, q.agy5h) },
         ],
+        windows: agyWindows,
       },
       {
         name: 'OpenCode Go',
         accent: 'var(--purple)',
-        primary: q.oc7d != null ? q.oc7d : (q.oc5h != null ? q.oc5h : q.oc30d),
-        windows: (q.ocWindows && q.ocWindows.length) ? q.ocWindows : [
-          { label: '5h', used: q.oc5h, reset: '' },
-          { label: '7d', used: q.oc7d, reset: '' },
-          { label: '30d', used: q.oc30d, reset: '' },
+        rings: [
+          { short: '7d', caption: 'Semanal', value: pickWin(ocWindows, /7d|seman|week/i, q.oc7d) },
+          { short: '5h', caption: '5 horas', value: pickWin(ocWindows, /5h/i, q.oc5h) },
         ],
+        windows: ocWindows,
       },
     ];
 
@@ -1107,10 +1198,29 @@
     if (grid.dataset.sig !== sig) {
       grid.dataset.sig = sig;
       const C = 2 * Math.PI * 44; // r=44
-      grid.innerHTML = cards.map((c) => {
-        const pct = c.primary != null ? Math.max(0, Math.min(100, Number(c.primary))) : 0;
+      const renderRing = (r) => {
+        const hasVal = r.value != null;
+        const pct = hasVal ? Math.max(0, Math.min(100, Number(r.value))) : 0;
         const offset = C * (1 - pct / 100);
-        const col = c.primary != null ? quotaColor(pct) : 'var(--text-muted)';
+        const col = hasVal ? quotaColor(pct) : 'var(--text-muted)';
+        return `
+          <div class="donut-item">
+            <div class="donut-wrap">
+              <svg class="donut-svg" viewBox="0 0 108 108">
+                <circle class="donut-bg" cx="54" cy="54" r="44"/>
+                <circle class="donut-fg" cx="54" cy="54" r="44" style="stroke:${col};stroke-dasharray:${C.toFixed(2)};stroke-dashoffset:${offset.toFixed(2)}"/>
+              </svg>
+              <div class="donut-center">
+                <span class="donut-pct">${hasVal ? `${pct}%` : '--'}</span>
+                <span class="donut-sub">${escHtml(r.short)}</span>
+              </div>
+            </div>
+            <span class="donut-caption">${escHtml(r.caption)}</span>
+          </div>
+        `;
+      };
+
+      grid.innerHTML = cards.map((c) => {
         const rows = c.windows.map((w) => {
           const u = w.used != null ? `${w.used}%` : '—';
           const wc = w.used != null ? quotaColor(w.used) : 'var(--text-muted)';
@@ -1124,15 +1234,8 @@
 
         return `
           <div class="ai-donut-card">
-            <div class="donut-wrap">
-              <svg class="donut-svg" viewBox="0 0 108 108">
-                <circle class="donut-bg" cx="54" cy="54" r="44"/>
-                <circle class="donut-fg" cx="54" cy="54" r="44" style="stroke:${col};stroke-dasharray:${C.toFixed(2)};stroke-dashoffset:${offset.toFixed(2)}"/>
-              </svg>
-              <div class="donut-center">
-                <span class="donut-pct">${c.primary != null ? `${pct}%` : '--'}</span>
-                <span class="donut-sub">usado</span>
-              </div>
+            <div class="ai-donuts-pair">
+              ${c.rings.map(renderRing).join('')}
             </div>
             <div class="ai-prov-title"><span class="kicker-dot" style="background:${c.accent}"></span>${escHtml(c.name)}</div>
             <div class="ai-win-rows">${rows}</div>
@@ -1672,10 +1775,51 @@
   $('am-play').addEventListener('click', () => send('mediaPlayPause'));
   $('am-next').addEventListener('click', () => send('mediaNext'));
 
+  function setCalLarge(next) {
+    calLarge = Boolean(next);
+    const grid = document.querySelector('.resumen-grid');
+    if (grid) {
+      if (calLarge && todosLarge) {
+        todosLarge = false;
+        grid.classList.remove('todos-large');
+        const tBtn = $('todo-expand-btn');
+        if (tBtn) tBtn.textContent = '⤢';
+        $('todo-input').rows = 1;
+        $('todo-input').placeholder = 'Nuevo recordatorio...';
+      }
+      grid.classList.toggle('cal-large', calLarge);
+    }
+    const btn = $('cal-today');
+    if (btn) {
+      btn.classList.toggle('active', calLarge);
+      btn.title = calLarge ? 'Volver a vista compacta' : 'Expandir varios meses';
+    }
+    renderCalendar();
+    syncHubHeight(true);
+  }
+
   // Calendar nav
-  $('cal-prev').addEventListener('click', () => { calDate.setMonth(calDate.getMonth() - 1); renderCalendar(); });
-  $('cal-next').addEventListener('click', () => { calDate.setMonth(calDate.getMonth() + 1); renderCalendar(); });
-  $('cal-today').addEventListener('click', () => { calDate = new Date(); selectedDayKey = ''; $('todo-date').value = ''; renderCalendar(); renderTodos(state && state.todos); });
+  $('cal-prev').addEventListener('click', () => {
+    calDate.setMonth(calDate.getMonth() - (calLarge ? 6 : 1));
+    renderCalendar();
+  });
+  $('cal-next').addEventListener('click', () => {
+    calDate.setMonth(calDate.getMonth() + (calLarge ? 6 : 1));
+    renderCalendar();
+  });
+  $('cal-today').addEventListener('click', () => setCalLarge(!calLarge));
+  $('cal-jump-today').addEventListener('click', () => {
+    calDate = new Date();
+    selectedDayKey = '';
+    $('todo-date').value = '';
+    renderCalendar();
+    renderTodos(state && state.todos);
+    syncHubHeight(true);
+  });
+  $('cal-multi-open-day').addEventListener('click', () => {
+    setCalLarge(false);
+    renderTodos(state && state.todos);
+  });
   $('todo-clear-due').addEventListener('click', () => { selectedDayKey = ''; $('todo-date').value = ''; $('todo-time').value = ''; renderCalendar(); renderTodos(state && state.todos); });
   $('todo-filter-all').addEventListener('click', () => { selectedDayKey = ''; $('todo-date').value = ''; renderCalendar(); renderTodos(state && state.todos); });
   $('todo-date').addEventListener('change', (e) => { selectedDayKey = e.target.value || ''; renderCalendar(); renderTodos(state && state.todos); });
@@ -1683,6 +1827,7 @@
 
   // Expand / collapse Large Reminders mode
   $('todo-expand-btn').addEventListener('click', () => {
+    if (calLarge) setCalLarge(false);
     todosLarge = !todosLarge;
     const grid = document.querySelector('.resumen-grid');
     if (grid) grid.classList.toggle('todos-large', todosLarge);
