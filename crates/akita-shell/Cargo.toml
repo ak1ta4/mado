@@ -18,6 +18,7 @@ akita-ai-runtime = { workspace = true }
 akita-audio = { workspace = true }
 akita-search = { workspace = true }
 akita-wm-layout = { workspace = true }
+akita-ui = { workspace = true }
 akita-win32 = { workspace = true }
 glazewm-wm = { package = "wm", path = "../../vendor/glazewm/packages/wm" }
 
@@ -39,7 +40,10 @@ windows = { workspace = true, features = [
     "Win32_System_Com",
     "Win32_System_DataExchange",
     "Win32_System_LibraryLoader",
+    "System",
+    "Win32_System_Registry",
     "Win32_System_Threading",
+    "Win32_System_WinRT",
     "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",

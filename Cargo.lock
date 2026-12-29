@@ -79,6 +79,7 @@ dependencies = [
  "akita-audio",
  "akita-core",
  "akita-search",
+ "akita-ui",
  "akita-win32",
  "akita-wm-layout",
  "chrono",

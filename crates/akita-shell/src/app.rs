@@ -165,9 +165,9 @@ struct JsShapeRect {
 }
 
 #[derive(Debug, Clone)]
-struct MouseBatteryInfo {
-    level: u8,
-    charging: bool,
+pub(crate) struct MouseBatteryInfo {
+    pub(crate) level: u8,
+    pub(crate) charging: bool,
     status: String,
     timestamp_ms: i64,
     product: String,
@@ -1119,6 +1119,20 @@ impl ShellApp {
                         }
                         "toggle-autostart" => {
                             self.toggle_autostart();
+                        }
+                        "switch-islands" => {
+                            self.config.layout_theme = "islands".to_owned();
+                            let _ = self.config.save();
+                            self.app_bar = None;
+                            self.embedded_glazewm = None;
+                            if let Ok(exe) = std::env::current_exe() {
+                                let _ = std::process::Command::new(exe)
+                                    .args(["--theme", "islands", "--switch-delay"])
+                                    .spawn();
+                            }
+                            unsafe {
+                                PostQuitMessage(0);
+                            }
                         }
                         "exit-mado" => {
                             self.quit();
@@ -2345,7 +2359,7 @@ fn save_launcher_usage(usage: &HashMap<String, u32>) {
 }
 
 /// Passively reads Razer Synapse mouse battery from the tail of `products_*_mw *.log`.
-fn read_razer_mouse_battery() -> Option<MouseBatteryInfo> {
+pub(crate) fn read_razer_mouse_battery() -> Option<MouseBatteryInfo> {
     let log_dir = dirs::data_local_dir()?
         .join("Razer")
         .join("RazerAppEngine")

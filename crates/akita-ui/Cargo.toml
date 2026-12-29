@@ -16,7 +16,19 @@ windows-core = { workspace = true }
 [dependencies.windows]
 workspace = true
 features = [
+    "implement",
+    "Foundation",
+    "Foundation_Collections",
     "Foundation_Numerics",
+    "Graphics_DirectX",
+    "Graphics_Effects",
+    "UI",
+    "UI_Composition",
+    "UI_Composition_Desktop",
+    "Win32_System_WinRT",
+    "Win32_System_WinRT_Composition",
+    "Win32_System_WinRT_Graphics_Direct2D",
+    "Win32_Graphics_Dwm",
     "Win32_Foundation",
     "Win32_Graphics_Direct2D",
     "Win32_Graphics_Direct2D_Common",

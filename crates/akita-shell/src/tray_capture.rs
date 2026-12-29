@@ -39,6 +39,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{GUID, PWSTR, w};
 
+use akita_win32::hicon_to_premultiplied_bgra;
 use crate::icon_extract::hicon_to_png_data_url;
 
 #[repr(C)]
@@ -77,6 +78,7 @@ struct CapturedIcon {
     version: u32,
     tip: String,
     png: String,
+    bgra: Option<(u32, u32, Vec<u8>)>,
     exe: String,
     pin: String,
     hidden: bool,
@@ -86,6 +88,7 @@ struct CapturedIcon {
 struct SharedTray {
     icons: Mutex<HashMap<String, CapturedIcon>>,
     png_cache: Mutex<HashMap<u32, String>>,
+    bgra_cache: Mutex<HashMap<u32, (u32, u32, Vec<u8>)>>,
     dirty: AtomicBool,
     notify_hwnd: AtomicIsize,
     notify_msg: u32,
@@ -173,6 +176,15 @@ fn process_name_for_hwnd(hwnd: HWND) -> String {
     }
 }
 
+/// Raw tray item with premultiplied BGRA pixels for native Direct2D rendering.
+#[derive(Clone)]
+pub struct TrayRawItem {
+    pub key: String,
+    pub tip: String,
+    pub exe: String,
+    pub bgra: Option<(u32, u32, Vec<u8>)>,
+}
+
 pub struct TrayCaptureGuard {
     handle: Option<std::thread::JoinHandle<()>>,
 }
@@ -183,6 +195,7 @@ impl TrayCaptureGuard {
             Arc::new(SharedTray {
                 icons: Mutex::new(HashMap::new()),
                 png_cache: Mutex::new(HashMap::new()),
+            bgra_cache: Mutex::new(HashMap::new()),
                 dirty: AtomicBool::new(false),
                 notify_hwnd: AtomicIsize::new(notify_hwnd.0 as isize),
                 notify_msg,
@@ -223,6 +236,11 @@ impl TrayCaptureGuard {
     #[allow(clippy::unused_self)]
     pub fn snapshot(&self) -> Value {
         snapshot_json()
+    }
+
+    #[allow(clippy::unused_self)]
+    pub fn snapshot_raw(&self) -> Vec<TrayRawItem> {
+        snapshot_raw_items()
     }
 
     #[allow(clippy::unused_self)]
@@ -875,6 +893,7 @@ fn on_notify_copydata(cds: &COPYDATASTRUCT) {
                         version: 0,
                         tip: String::new(),
                         png: String::new(),
+                        bgra: None,
                         exe,
                         pin,
                         hidden: false,
@@ -893,11 +912,15 @@ fn on_notify_copydata(cds: &COPYDATASTRUCT) {
                 if (n.u_flags & 0x08) != 0 {
                     entry.hidden = (n.dw_state & n.dw_state_mask & 0x1) != 0;
                 }
-                if (n.u_flags & 0x02) != 0
-                    && n.h_icon != 0
-                    && let Some(png) = cached_hicon_png(st, n.h_icon)
-                {
-                    entry.png = png;
+                if (n.u_flags & 0x02) != 0 && n.h_icon != 0 {
+                    // Always re-extract directly on NIM_ADD/NIM_MODIFY because Windows GDI
+                    // frequently reuses HICON handle values after DestroyIcon (e.g. Discord unread dot).
+                    if let Some(png) = hicon_to_png_data_url(u32_to_hicon(n.h_icon)) {
+                        entry.png = png;
+                    }
+                    if let Some(bgra) = hicon_to_premultiplied_bgra(u32_to_hicon(n.h_icon)) {
+                        entry.bgra = Some(bgra);
+                    }
                 }
                 changed = true;
             }
@@ -944,6 +967,48 @@ fn cached_hicon_png(st: &SharedTray, hicon_u32: u32) -> Option<String> {
         cache.insert(hicon_u32, png.clone());
     }
     Some(png)
+}
+
+fn cached_hicon_bgra(st: &SharedTray, hicon_u32: u32) -> Option<(u32, u32, Vec<u8>)> {
+    if let Ok(cache) = st.bgra_cache.lock()
+        && let Some(hit) = cache.get(&hicon_u32)
+    {
+        return Some(hit.clone());
+    }
+    let bgra = hicon_to_premultiplied_bgra(u32_to_hicon(hicon_u32))?;
+    if let Ok(mut cache) = st.bgra_cache.lock() {
+        if cache.len() > 300 {
+            cache.clear();
+        }
+        cache.insert(hicon_u32, bgra.clone());
+    }
+    Some(bgra)
+}
+
+fn snapshot_raw_items() -> Vec<TrayRawItem> {
+    let Some(st) = shared() else {
+        return Vec::new();
+    };
+    let mut list = Vec::new();
+    if let Ok(icons) = st.icons.lock() {
+        for (key, ic) in icons.iter() {
+            let alive = unsafe { IsWindow(u32_to_hwnd(ic.hwnd)).as_bool() };
+            if ic.hidden || !alive {
+                continue;
+            }
+            if ic.exe.eq_ignore_ascii_case("mado") {
+                continue;
+            }
+            list.push(TrayRawItem {
+                key: key.clone(),
+                tip: ic.tip.clone(),
+                exe: ic.exe.clone(),
+                bgra: ic.bgra.clone(),
+            });
+        }
+    }
+    list.sort_by(|a, b| a.exe.cmp(&b.exe).then_with(|| a.key.cmp(&b.key)));
+    list
 }
 
 fn snapshot_json() -> Value {
