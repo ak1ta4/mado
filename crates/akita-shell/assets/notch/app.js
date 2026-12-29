@@ -893,6 +893,7 @@ function sparkSvg(vals, active) {
   return `<svg class="lai-spark ${active ? 'on' : ''}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
     <path class="area" d="${area}"/><path class="line" d="${line}"/></svg>`;
 }
+const QWEN_BAR_SVG = `<span class="lai-qwen"><svg viewBox="0 0 24 24" fill="none"><path d="M12 3.4l2.7 1.9 3.3-.1 1 3.2 2.7 1.9-1.1 3.1 1.1 3.1-2.7 1.9-1 3.2-3.3-.1L12 20.6l-2.7-1.9-3.3.1-1-3.2-2.7-1.9 1.1-3.1-1.1-3.1L5 5.6l1-3.2 3.3.1L12 3.4z" stroke="#8b7cff" stroke-width="1.6" stroke-linejoin="round"/><circle cx="12" cy="12" r="3.4" stroke="#e9e4ff" stroke-width="1.6"/><path d="M14.3 14.3l2.6 2.6" stroke="#e9e4ff" stroke-width="1.7" stroke-linecap="round"/></svg></span>`;
 let lastBarLocalAiHtml = '';
 function renderBarLocalAi(st) {
   const el = $('barLocalAi');
@@ -912,27 +913,24 @@ function renderBarLocalAi(st) {
   const pfTokS = Number(p.tokS || 0);
   const gnTokS = Number(g.tokS || 0);
   const port = st.port || (st.engine === 'tintero' ? 8085 : 8080);
-  const shortLabel = st.engine === 'tintero' || port === 8085
-    ? 'Tintero'
-    : (st.activeName || 'Llama').split(/\s+/)[0];
-  let rateTxt = `:${port}`;
+  const vramGb = st.gpu && st.gpu.usedGb != null ? Number(st.gpu.usedGb) : null;
+  let metricsHtml = '';
   if (loading) {
-    rateTxt = 'Cargando…';
-  } else if (st.prefillActive && pfTokS > 0) {
-    rateTxt = `P ${Math.round(pfTokS)} t/s`;
-  } else if (gnTokS > 0) {
-    rateTxt = pfTokS > 0 && st.processing
-      ? `${gnTokS.toFixed(1)} t/s · P ${Math.round(pfTokS)}`
-      : `${gnTokS.toFixed(1)} t/s`;
-  } else if (pfTokS > 0) {
-    rateTxt = `P ${Math.round(pfTokS)} t/s`;
+    metricsHtml = `<span class="st">Cargando…</span>`;
+  } else {
+    metricsHtml = `<span class="st">${gnTokS.toFixed(1)} t/s</span>`;
+    if (pfTokS > 0) {
+      metricsHtml += `<span class="st pf">P ${Math.round(pfTokS)}</span>`;
+    } else if (vramGb != null && vramGb > 0) {
+      metricsHtml += `<span class="st vram">${vramGb.toFixed(1)}G</span>`;
+    }
   }
   const cls = `bar-btn bar-usage bar-localai${loading ? ' loading' : ''}${loaded && st.processing ? ' busy' : ''}`;
-  const html = `<span class="lai-dot"></span><span class="lai-lbl">${esc(shortLabel)}</span><span class="st">${esc(rateTxt)}</span>`;
-  const vram = st.gpu && st.gpu.usedGb != null ? ` · ${Number(st.gpu.usedGb).toFixed(1)} GB VRAM` : '';
+  const html = `<span class="lai-dot"></span>${QWEN_BAR_SVG}${metricsHtml}`;
+  const vram = vramGb != null ? ` · ${vramGb.toFixed(1)} GB VRAM` : '';
   el.title = loading
-    ? `IA Local cargando · ${st.activeName || shortLabel} (:${port})`
-    : `${st.activeName || shortLabel} (:${port})${vram}\nGen: ${gnTokS.toFixed(1)} tok/s · Prefill: ${pfTokS.toFixed(1)} tok/s`;
+    ? `Qwen · Cargando ${st.activeName || 'IA Local'} (:${port})`
+    : `${st.activeName || 'Qwen'} (:${port})${vram}\nDecode: ${gnTokS.toFixed(1)} tok/s · Prefill: ${pfTokS.toFixed(1)} tok/s`;
   if (el.className !== cls) el.className = cls;
   if (html !== lastBarLocalAiHtml || wasHidden) {
     lastBarLocalAiHtml = html;

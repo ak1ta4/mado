@@ -221,11 +221,18 @@ button { cursor: pointer; }
 .q-tag { font-size: 11px; font-weight: 500; color: var(--text-muted); letter-spacing: 0.01em; }
 .seg-val { font-size: 12px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
 .lai-seg { gap: 5px; }
-.lai-live-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green); box-shadow: 0 0 7px var(--green); flex-shrink: 0; }
+.lai-live-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--green); box-shadow: 0 0 6px var(--green); flex-shrink: 0; }
 .lai-live-dot.loading { background: var(--gold); box-shadow: 0 0 7px var(--gold); animation: laiBarPulse 1.2s ease-in-out infinite; }
-.lai-live-dot.busy { animation: laiBarPulse 0.9s ease-in-out infinite; }
-.lai-bar-name { font-size: 11px; font-weight: 600; color: var(--text-soft); letter-spacing: 0.01em; }
-.lai-bar-rate { color: var(--green); font-size: 11.5px; }
+.lai-live-dot.busy { animation: laiBarPulse 0.85s ease-in-out infinite; }
+.lai-bar-ico { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; flex-shrink: 0; }
+.lai-bar-ico svg { width: 15px; height: 15px; display: block; filter: drop-shadow(0 0 4px rgba(124, 108, 255, 0.45)); }
+.lai-bar-rate { display: inline-flex; align-items: baseline; gap: 3px; color: var(--text); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.lai-bar-rate .lai-gen { color: var(--green); font-weight: 700; }
+.lai-bar-rate .lai-u { color: var(--text-muted); font-size: 10px; font-weight: 500; }
+.lai-bar-rate .lai-sep { color: rgba(255, 255, 255, 0.25); margin: 0 1px; }
+.lai-bar-rate .lai-pf-k { color: var(--aqua); font-size: 10px; font-weight: 600; }
+.lai-bar-rate .lai-pf { color: var(--aqua); font-weight: 600; }
+.lai-bar-rate .lai-vram { color: var(--text-soft); font-size: 11px; font-weight: 500; }
 .lai-seg.loading .lai-bar-rate { color: var(--gold); }
 @keyframes laiBarPulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(0.85); } }
 .mouse-seg { cursor: default; }

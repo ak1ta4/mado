@@ -727,11 +727,10 @@
     setQ('bar-oc-7d', q.oc7d);
     setQ('bar-oc-30d', q.oc30d);
 
-    // Live Local AI pill in right island (Tintero :8085 / llama-server :8080)
+    // Live Local AI pill in right island (Qwen logo + live tok/s, prefill & VRAM)
     const lai = state.localAi || {};
     const laiBtn = $('btn-lai');
     const laiDot = $('bar-lai-dot');
-    const laiName = $('bar-lai-name');
     const laiRate = $('bar-lai-rate');
     if (laiBtn) {
       const isLoaded = lai.state === 'loaded';
@@ -743,35 +742,34 @@
         const pfTokS = Number(lai.prefill?.tokS || 0);
         const gnTokS = Number(lai.gen?.tokS || 0);
         const port = lai.port || (lai.engine === 'tintero' ? 8085 : 8080);
-        const shortLabel = lai.engine === 'tintero' || port === 8085
-          ? 'Tintero'
-          : (lai.activeName || 'Llama').split(/\s+/)[0];
+        const vramGb = lai.gpu && lai.gpu.usedGb != null ? Number(lai.gpu.usedGb) : null;
         if (laiDot) {
           laiDot.classList.toggle('loading', isLoading);
           laiDot.classList.toggle('busy', isLoaded && !!lai.processing);
         }
-        if (laiName) laiName.textContent = shortLabel;
         if (laiRate) {
+          let nextHtml = '';
           if (isLoading) {
-            laiRate.textContent = 'Cargando…';
-          } else if (lai.prefillActive && pfTokS > 0) {
-            laiRate.textContent = `P ${Math.round(pfTokS)} t/s`;
-          } else if (gnTokS > 0) {
-            laiRate.textContent = pfTokS > 0 && lai.processing
-              ? `${gnTokS.toFixed(1)} t/s · P ${Math.round(pfTokS)}`
-              : `${gnTokS.toFixed(1)} t/s`;
-          } else if (pfTokS > 0) {
-            laiRate.textContent = `P ${Math.round(pfTokS)} t/s`;
+            nextHtml = 'Cargando…';
           } else {
-            laiRate.textContent = `:${port}`;
+            const genPart = `<span class="lai-gen">${gnTokS.toFixed(1)}</span><span class="lai-u">t/s</span>`;
+            if (pfTokS > 0) {
+              nextHtml = `${genPart}<span class="lai-sep">·</span><span class="lai-pf-k">P</span><span class="lai-pf">${Math.round(pfTokS)}</span>`;
+            } else if (vramGb != null && vramGb > 0) {
+              nextHtml = `${genPart}<span class="lai-sep">·</span><span class="lai-vram">${vramGb.toFixed(1)}G</span>`;
+            } else {
+              nextHtml = genPart;
+            }
+          }
+          if (laiRate.dataset.sig !== nextHtml) {
+            laiRate.dataset.sig = nextHtml;
+            laiRate.innerHTML = nextHtml;
           }
         }
-        const vramTxt = lai.gpu && lai.gpu.usedGb != null
-          ? ` · ${Number(lai.gpu.usedGb).toFixed(1)} GB VRAM`
-          : '';
+        const vramTxt = vramGb != null ? ` · ${vramGb.toFixed(1)} GB VRAM` : '';
         laiBtn.title = isLoading
-          ? `IA Local cargando · ${lai.activeName || shortLabel} (:${port})`
-          : `${lai.activeName || shortLabel} (:${port})${vramTxt}\nGen: ${gnTokS.toFixed(1)} tok/s · Prefill: ${pfTokS.toFixed(1)} tok/s`;
+          ? `Qwen · Cargando ${lai.activeName || 'IA Local'} (:${port})`
+          : `${lai.activeName || 'Qwen'} (:${port})${vramTxt}\nDecode: ${gnTokS.toFixed(1)} tok/s · Prefill: ${pfTokS.toFixed(1)} tok/s`;
       }
     }
 
