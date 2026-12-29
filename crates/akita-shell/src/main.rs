@@ -148,6 +148,11 @@ fn run_check_config() -> ExitCode {
     );
     println!("  local_ai:       {model_names:?}");
     println!("  wm.enabled:     {}", config.wm.enabled);
+    if config.has_kairos() {
+        println!("  reminders:      Kairos ({})", config.kairos_url);
+    } else {
+        println!("  reminders:      home_server fallback ({})", config.home_server);
+    }
 
     ExitCode::SUCCESS
 }

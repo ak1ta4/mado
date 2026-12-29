@@ -8,6 +8,11 @@ autostart = true
 app_bar = true
 app_bar_height = 40
 home_server = "http://127.0.0.1:47800"
+# Sincronización de recordatorios 24/7 con Kairos (homelab).
+# Ejemplo LAN: "http://192.168.1.46:3080" | Tailscale: "http://100.114.132.124:3080"
+# Si kairos_url o kairos_token están vacíos, se usa home_server como fallback.
+kairos_url = ""
+kairos_token = ""
 theme = "akita-oled"
 
 [hotkeys]

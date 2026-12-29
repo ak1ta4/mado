@@ -171,6 +171,8 @@ pub struct AkitaConfig {
     pub app_bar: bool,
     pub app_bar_height: u32,
     pub home_server: String,
+    pub kairos_url: String,
+    pub kairos_token: String,
     pub theme: String,
     #[serde(alias = "shell_theme")]
     pub layout_theme: String,
@@ -191,6 +193,8 @@ impl Default for AkitaConfig {
             app_bar: true,
             app_bar_height: 40,
             home_server: "http://127.0.0.1:47800".to_owned(),
+            kairos_url: String::new(),
+            kairos_token: String::new(),
             theme: "akita-oled".to_owned(),
             layout_theme: "islands".to_owned(),
             hotkeys: HotkeyConfig::default(),
@@ -204,6 +208,11 @@ impl Default for AkitaConfig {
 }
 
 impl AkitaConfig {
+    /// Returns `true` when both `kairos_url` and `kairos_token` are configured (non-empty).
+    pub fn has_kairos(&self) -> bool {
+        !self.kairos_url.trim().is_empty() && !self.kairos_token.trim().is_empty()
+    }
+
     /// Returns the default config file path: `%APPDATA%\mado\config.toml`.
     pub fn default_path() -> Result<PathBuf, ConfigError> {
         let base = dirs::config_dir().ok_or(ConfigError::NoConfigDir)?;
@@ -232,6 +241,8 @@ impl AkitaConfig {
                 || !raw.contains("next_wallpaper")
                 || !raw.contains("ask_ai")
                 || !raw.contains("autostart")
+                || !raw.contains("kairos_url")
+                || !raw.contains("kairos_token")
             {
                 let _ = cfg.save_to(&path);
             }
@@ -280,6 +291,9 @@ mod tests {
         assert!(cfg.app_bar);
         assert_eq!(cfg.app_bar_height, 40);
         assert_eq!(cfg.home_server, "http://127.0.0.1:47800");
+        assert_eq!(cfg.kairos_url, "");
+        assert_eq!(cfg.kairos_token, "");
+        assert!(!cfg.has_kairos());
         assert_eq!(cfg.theme, "akita-oled");
         assert_eq!(cfg.hotkeys.launcher, "Ctrl+Q");
         assert_eq!(cfg.hotkeys.ask_ai, "Alt+Q");
@@ -322,6 +336,34 @@ mod tests {
 
         let loaded = AkitaConfig::load_from(&path).expect("load_from should succeed");
         assert_eq!(cfg, loaded);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn kairos_config_roundtrip_and_detection() {
+        let cfg = AkitaConfig {
+            kairos_url: "http://192.168.1.46:3080".to_owned(),
+            kairos_token: "kairos_secret_token".to_owned(),
+            ..Default::default()
+        };
+        assert!(cfg.has_kairos());
+
+        let partial = AkitaConfig {
+            kairos_url: "http://192.168.1.46:3080".to_owned(),
+            kairos_token: "   ".to_owned(),
+            ..Default::default()
+        };
+        assert!(!partial.has_kairos());
+
+        let dir = std::env::temp_dir().join("akita_core_kairos_config_test");
+        let path = dir.join("config.toml");
+        cfg.save_to(&path).expect("save_to should succeed");
+
+        let loaded = AkitaConfig::load_from(&path).expect("load_from should succeed");
+        assert_eq!(loaded.kairos_url, "http://192.168.1.46:3080");
+        assert_eq!(loaded.kairos_token, "kairos_secret_token");
+        assert!(loaded.has_kairos());
 
         let _ = fs::remove_dir_all(&dir);
     }

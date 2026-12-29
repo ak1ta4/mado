@@ -50,8 +50,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, ChangeWindowMessageFilterEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
     DestroyMenu, DispatchMessageW, GWL_EXSTYLE, GWLP_USERDATA, GetCursorPos, GetForegroundWindow,
     GetMessageW, GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId, IDC_ARROW, KillTimer,
-    LoadCursorW, LoadIconW, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, MSGFLT_ALLOW, PostMessageW,
-    PostQuitMessage, RegisterClassExW, SPI_SETWORKAREA, SW_SHOWNORMAL, SWP_FRAMECHANGED,
+    LoadCursorW, LoadIconW, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, MSGFLT_ALLOW,
+    PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SPI_SETWORKAREA,
+    SW_SHOWNORMAL, SWP_FRAMECHANGED,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetTimer,
     SetWindowLongPtrW, SetWindowPos, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD,
     TrackPopupMenu, TranslateMessage, WM_APP, WM_DESTROY, WM_DISPLAYCHANGE, WM_HOTKEY, WM_NCCREATE,
@@ -231,7 +232,8 @@ struct ShellApp {
     ask_hotkey_registered: bool,
     prev_ask_combo: bool,
     app_bar: Option<AppBarGuard>,
-    _tray: Option<TrayIcon>,
+    tray: Option<TrayIcon>,
+    taskbar_created_msg: u32,
     tray_capture: TrayCaptureGuard,
     hotkeys: GlobalHotkeyRegistry,
     gsmtc: GsmtcClient,
@@ -303,6 +305,7 @@ impl ShellApp {
             .build_as_child(&HwndHandle(hwnd.0 as isize))
             .map_err(|e| format!("wry WebViewBuilder::build_as_child failed: {e}"))?;
 
+        let taskbar_created_msg = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
         let tray = match TrayIcon::new_default(hwnd, WM_APP_TRAY) {
             Ok(icon) => Some(icon),
             Err(err) => {
@@ -399,7 +402,8 @@ impl ShellApp {
             ask_hotkey_registered,
             prev_ask_combo: false,
             app_bar,
-            _tray: tray,
+            tray,
+            taskbar_created_msg,
             tray_capture,
             hotkeys,
             gsmtc,
@@ -1153,11 +1157,11 @@ impl ShellApp {
                 self.spawn_async_reply(env.id, move || home_client::get_stats(&base));
             }
             "todos" => {
-                let base = self.config.home_server.clone();
-                self.spawn_async_reply(env.id, move || home_client::get_todos(&base));
+                let src = home_client::RemindersSource::from_config(&self.config);
+                self.spawn_async_reply(env.id, move || home_client::get_todos(&src));
             }
             "todo-add" => {
-                let base = self.config.home_server.clone();
+                let src = home_client::RemindersSource::from_config(&self.config);
                 let text = env
                     .payload
                     .get("text")
@@ -1170,10 +1174,10 @@ impl ShellApp {
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_owned();
-                self.spawn_async_reply(env.id, move || home_client::todo_add(&base, &text, &due));
+                self.spawn_async_reply(env.id, move || home_client::todo_add(&src, &text, &due));
             }
             "todo-update" => {
-                let base = self.config.home_server.clone();
+                let src = home_client::RemindersSource::from_config(&self.config);
                 let id_str = env
                     .payload
                     .get("id")
@@ -1193,18 +1197,18 @@ impl ShellApp {
                     .unwrap_or("")
                     .to_owned();
                 self.spawn_async_reply(env.id, move || {
-                    home_client::todo_update(&base, &id_str, &text, &due)
+                    home_client::todo_update(&src, &id_str, &text, &due)
                 });
             }
             "todo-toggle" => {
-                let base = self.config.home_server.clone();
+                let src = home_client::RemindersSource::from_config(&self.config);
                 let id_str = env.payload.as_str().unwrap_or("").to_owned();
-                self.spawn_async_reply(env.id, move || home_client::todo_toggle(&base, &id_str));
+                self.spawn_async_reply(env.id, move || home_client::todo_toggle(&src, &id_str));
             }
             "todo-delete" => {
-                let base = self.config.home_server.clone();
+                let src = home_client::RemindersSource::from_config(&self.config);
                 let id_str = env.payload.as_str().unwrap_or("").to_owned();
-                self.spawn_async_reply(env.id, move || home_client::todo_delete(&base, &id_str));
+                self.spawn_async_reply(env.id, move || home_client::todo_delete(&src, &id_str));
             }
             "set-pins" => {
                 if let Some(arr) = env.payload.as_array() {
@@ -1757,6 +1761,14 @@ impl ShellApp {
         self.quit();
     }
 
+    fn ensure_tray_icon(&mut self) {
+        if let Some(ref mut icon) = self.tray {
+            let _ = icon.ensure_added();
+        } else if let Ok(icon) = TrayIcon::new_default(self.hwnd, WM_APP_TRAY) {
+            self.tray = Some(icon);
+        }
+    }
+
     fn show_tray_menu(&mut self) {
         // SAFETY: Standard Win32 popup menu anchored at the current cursor position.
         let cmd = unsafe {
@@ -1912,6 +1924,10 @@ pub fn run(config: AkitaConfig) -> Result<(), String> {
         let _ = ChangeWindowMessageFilterEx(hwnd, WM_APP_APPBAR, MSGFLT_ALLOW, None);
         let _ = ChangeWindowMessageFilterEx(hwnd, WM_DISPLAYCHANGE, MSGFLT_ALLOW, None);
         let _ = ChangeWindowMessageFilterEx(hwnd, WM_SETTINGCHANGE, MSGFLT_ALLOW, None);
+        let taskbar_created = RegisterWindowMessageW(w!("TaskbarCreated"));
+        if taskbar_created != 0 {
+            let _ = ChangeWindowMessageFilterEx(hwnd, taskbar_created, MSGFLT_ALLOW, None);
+        }
     }
 
     let (bg_tx, bg_rx) = mpsc::channel();
@@ -2074,6 +2090,10 @@ unsafe extern "system" fn wnd_proc(
             {
                 app.show_tray_menu();
             }
+            LRESULT(0)
+        }
+        m if app.taskbar_created_msg != 0 && m == app.taskbar_created_msg => {
+            app.ensure_tray_icon();
             LRESULT(0)
         }
         WM_HOTKEY => {

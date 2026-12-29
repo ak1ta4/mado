@@ -18,9 +18,10 @@ use akita_core::state::{AudioState, MediaState, ProviderQuota};
 use akita_search::{SearchEntry, SearchIndex, fuzzy_score, try_eval_query};
 use akita_win32::{
     AppBarGuard, GlobalHotkeyRegistry, GsmtcClient, HotkeySpec, ProcessSummary,
-    SystemStatsSampler, TaskbarHideGuard, close_window, configure_transparent_overlay_window,
-    focus_or_toggle_window, force_kill_pid, force_kill_window, is_foreground_fullscreen,
-    list_taskbar_windows, list_top_processes, set_autostart,
+    SystemStatsSampler, TaskbarHideGuard, TrayIcon, close_window,
+    configure_transparent_overlay_window, focus_or_toggle_window, force_kill_pid,
+    force_kill_window, is_foreground_fullscreen, list_taskbar_windows, list_top_processes,
+    set_autostart,
 };
 use chrono::{Datelike, Local};
 use glazewm_wm::EmbeddedGlazeWm;
@@ -49,18 +50,22 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    BringWindowToTop, CallNextHookEx, CreateWindowExW, DefWindowProcW, DispatchMessageW,
-    FindWindowExW, GA_ROOT, GCLP_HICON, GCLP_HICONSM, GWL_EXSTYLE, GWLP_USERDATA, GetAncestor,
-    GetClassLongPtrW, GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowLongPtrW,
-    GetWindowRect, GetWindowThreadProcessId, HHOOK, HICON, ICON_BIG, ICON_SMALL, ICON_SMALL2,
-    IDC_ARROW, IsWindowVisible, KBDLLHOOKSTRUCT, KillTimer, LoadCursorW, MSG, PostMessageW,
-    PostQuitMessage, RegisterClassExW, SMTO_ABORTIFHUNG, SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL,
+    AppendMenuW, BringWindowToTop, CallNextHookEx, ChangeWindowMessageFilterEx, CreatePopupMenu,
+    CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW, FindWindowExW, GA_ROOT,
+    GCLP_HICON, GCLP_HICONSM, GWL_EXSTYLE, GWLP_USERDATA, GetAncestor, GetClassLongPtrW,
+    GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowLongPtrW, GetWindowRect,
+    GetWindowThreadProcessId, HHOOK, HICON, ICON_BIG, ICON_SMALL, ICON_SMALL2, IDC_ARROW,
+    IsWindowVisible, KBDLLHOOKSTRUCT, KillTimer, LoadCursorW, MF_CHECKED, MF_SEPARATOR, MF_STRING,
+    MF_UNCHECKED, MSG, MSGFLT_ALLOW, PostMessageW, PostQuitMessage, RegisterClassExW,
+    RegisterWindowMessageW, SMTO_ABORTIFHUNG, SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL,
     SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageTimeoutW,
     SetCursorPos, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos,
-    SetWindowsHookExW, ShowWindow, TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_APP,
-    WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_GETICON, WM_HOTKEY, WM_KEYDOWN, WM_KEYUP,
-    WM_NCCREATE, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE, WindowFromPoint,
+    SetWindowsHookExW, ShowWindow, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD,
+    TrackPopupMenu, TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_APP, WM_CLOSE,
+    WM_DESTROY, WM_DISPLAYCHANGE, WM_GETICON, WM_HOTKEY, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK,
+    WM_LBUTTONUP, WM_NCCREATE, WM_NULL, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER,
+    WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+    WindowFromPoint,
 };
 use windows::core::{PCWSTR, PWSTR, w};
 use wry::dpi::{PhysicalPosition, PhysicalSize, Position, Size};
@@ -82,6 +87,14 @@ const WM_APP_BG: u32 = WM_APP + 21;
 const WM_APP_IPC: u32 = WM_APP + 22;
 const WM_APP_TRAY_UPD: u32 = WM_APP + 23;
 const WM_APP_WIN_TAP: u32 = WM_APP + 24;
+const WM_APP_TRAY: u32 = WM_APP + 25;
+
+const TRAY_CMD_GAMING_MODE: u32 = 1001;
+const TRAY_CMD_OPEN_CONFIG: u32 = 1002;
+const TRAY_CMD_SWITCH_NOTCH: u32 = 1003;
+const TRAY_CMD_AUTOSTART: u32 = 1004;
+const TRAY_CMD_RESTART: u32 = 1005;
+const TRAY_CMD_EXIT: u32 = 1006;
 
 static WIN_HOOK_TARGET_HWND: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static WIN_KEY_DOWN: AtomicBool = AtomicBool::new(false);
@@ -278,6 +291,8 @@ struct SmoothShell {
     // OS / Background services
     _app_bar: Option<AppBarGuard>,
     _taskbar_guard: Option<TaskbarHideGuard>,
+    tray_icon: Option<TrayIcon>,
+    taskbar_created_msg: u32,
     _hotkeys: GlobalHotkeyRegistry,
     tray_capture: TrayCaptureGuard,
     gsmtc: GsmtcClient,
@@ -306,6 +321,25 @@ pub fn run(config: AkitaConfig, try_mode: bool) -> Result<(), String> {
     let bar_h = (top_reserve + 40).max(110);
     let hwnd = create_overlay_window((monitor_rect.0, monitor_rect.1, monitor_rect.2, bar_h))?;
     configure_transparent_overlay_window(hwnd);
+
+    // Allow Explorer (Medium-IL) tray clicks and `TaskbarCreated` broadcasts to reach elevated Mado.
+    let taskbar_created_msg = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
+    unsafe {
+        let _ = ChangeWindowMessageFilterEx(hwnd, WM_APP_TRAY, MSGFLT_ALLOW, None);
+        if taskbar_created_msg != 0 {
+            let _ = ChangeWindowMessageFilterEx(hwnd, taskbar_created_msg, MSGFLT_ALLOW, None);
+        }
+    }
+
+    // Register Mado's own Windows system tray icon BEFORE starting `TrayCaptureGuard` so
+    // `Shell_NotifyIconW(NIM_ADD)` registers directly with Explorer's real `Shell_TrayWnd`.
+    let tray_icon = match TrayIcon::new_default(hwnd, WM_APP_TRAY) {
+        Ok(icon) => Some(icon),
+        Err(err) => {
+            warn!(error = %err, "failed to register Mado Windows tray icon at startup; will retry on TaskbarCreated");
+            None
+        }
+    };
 
     let taskbar_guard = if true || config.smooth.hide_taskbar || try_mode {
         Some(TaskbarHideGuard::hide(config.smooth.hide_secondary_taskbar))
@@ -394,6 +428,7 @@ pub fn run(config: AkitaConfig, try_mode: bool) -> Result<(), String> {
         .lock()
         .map(|mut m| m.status_json())
         .unwrap_or_else(|_| json!({}));
+    let initial_todos = home_client::load_cached_todos(&home_client::RemindersSource::from_config(&config));
 
     let mut shell = Box::new(SmoothShell {
         hwnd,
@@ -441,7 +476,7 @@ pub fn run(config: AkitaConfig, try_mode: bool) -> Result<(), String> {
         opencode: None,
         mouse_battery: initial_mouse,
         local_ai_json: initial_lai,
-        todos_json: json!({ "ok": false, "todos": [] }),
+        todos_json: initial_todos,
         last_proc_fetch: Instant::now() - Duration::from_secs(60),
         last_lai_poll: Instant::now() - Duration::from_secs(60),
         search_counts: (0, 0),
@@ -457,6 +492,8 @@ pub fn run(config: AkitaConfig, try_mode: bool) -> Result<(), String> {
 
         _app_bar: app_bar,
         _taskbar_guard: taskbar_guard,
+        tray_icon,
+        taskbar_created_msg,
         _hotkeys: hotkeys,
         tray_capture,
         gsmtc: GsmtcClient::default(),
@@ -1125,11 +1162,11 @@ impl SmoothShell {
                 }
             }
             "requestHome" => {
-                let base = self.config.home_server.clone();
+                let src = home_client::RemindersSource::from_config(&self.config);
                 let tx = self.bg_tx.clone();
                 let hwnd_raw = self.hwnd.0 as usize;
                 std::thread::spawn(move || {
-                    let todos = home_client::get_todos(&base);
+                    let todos = home_client::get_todos(&src);
                     let _ = tx.send(BgMsg::Todos(todos));
                     notify_hwnd(hwnd_raw, WM_APP_BG);
                 });
@@ -1138,12 +1175,11 @@ impl SmoothShell {
                 if let Some(text) = msg.payload.get("text").and_then(Value::as_str) {
                     let text = text.to_owned();
                     let due = msg.payload.get("due").and_then(Value::as_str).unwrap_or("").to_owned();
-                    let base = self.config.home_server.clone();
+                    let src = home_client::RemindersSource::from_config(&self.config);
                     let tx = self.bg_tx.clone();
                     let hwnd_raw = self.hwnd.0 as usize;
                     std::thread::spawn(move || {
-                        let _ = home_client::todo_add(&base, &text, &due);
-                        let todos = home_client::get_todos(&base);
+                        let todos = home_client::todo_add(&src, &text, &due);
                         let _ = tx.send(BgMsg::Todos(todos));
                         notify_hwnd(hwnd_raw, WM_APP_BG);
                     });
@@ -1154,12 +1190,11 @@ impl SmoothShell {
                 let text = msg.payload.get("text").and_then(Value::as_str).unwrap_or("").to_owned();
                 let due = msg.payload.get("due").and_then(Value::as_str).unwrap_or("").to_owned();
                 if !id.is_empty() && !text.trim().is_empty() {
-                    let base = self.config.home_server.clone();
+                    let src = home_client::RemindersSource::from_config(&self.config);
                     let tx = self.bg_tx.clone();
                     let hwnd_raw = self.hwnd.0 as usize;
                     std::thread::spawn(move || {
-                        let _ = home_client::todo_update(&base, &id, &text, &due);
-                        let todos = home_client::get_todos(&base);
+                        let todos = home_client::todo_update(&src, &id, &text, &due);
                         let _ = tx.send(BgMsg::Todos(todos));
                         notify_hwnd(hwnd_raw, WM_APP_BG);
                     });
@@ -1171,12 +1206,11 @@ impl SmoothShell {
                         .iter()
                         .filter_map(|v| v.as_str().map(ToOwned::to_owned))
                         .collect();
-                    let base = self.config.home_server.clone();
+                    let src = home_client::RemindersSource::from_config(&self.config);
                     let tx = self.bg_tx.clone();
                     let hwnd_raw = self.hwnd.0 as usize;
                     std::thread::spawn(move || {
-                        let _ = home_client::todo_reorder(&base, &ids);
-                        let todos = home_client::get_todos(&base);
+                        let todos = home_client::todo_reorder(&src, &ids);
                         let _ = tx.send(BgMsg::Todos(todos));
                         notify_hwnd(hwnd_raw, WM_APP_BG);
                     });
@@ -1185,12 +1219,11 @@ impl SmoothShell {
             "todoToggle" => {
                 if let Some(id) = msg.payload.get("id").and_then(Value::as_str) {
                     let id = id.to_owned();
-                    let base = self.config.home_server.clone();
+                    let src = home_client::RemindersSource::from_config(&self.config);
                     let tx = self.bg_tx.clone();
                     let hwnd_raw = self.hwnd.0 as usize;
                     std::thread::spawn(move || {
-                        let _ = home_client::todo_toggle(&base, &id);
-                        let todos = home_client::get_todos(&base);
+                        let todos = home_client::todo_toggle(&src, &id);
                         let _ = tx.send(BgMsg::Todos(todos));
                         notify_hwnd(hwnd_raw, WM_APP_BG);
                     });
@@ -1199,12 +1232,11 @@ impl SmoothShell {
             "todoDelete" => {
                 if let Some(id) = msg.payload.get("id").and_then(Value::as_str) {
                     let id = id.to_owned();
-                    let base = self.config.home_server.clone();
+                    let src = home_client::RemindersSource::from_config(&self.config);
                     let tx = self.bg_tx.clone();
                     let hwnd_raw = self.hwnd.0 as usize;
                     std::thread::spawn(move || {
-                        let _ = home_client::todo_delete(&base, &id);
-                        let todos = home_client::get_todos(&base);
+                        let todos = home_client::todo_delete(&src, &id);
                         let _ = tx.send(BgMsg::Todos(todos));
                         notify_hwnd(hwnd_raw, WM_APP_BG);
                     });
@@ -1516,6 +1548,144 @@ impl SmoothShell {
             "wallpaper" => self.do_next_wallpaper(),
             "soundswitch" => self.do_sound_switch(),
             "lock" | "sleep" | "restart" | "shutdown" | "exit" => self.run_power_action(action),
+            _ => {}
+        }
+    }
+
+    fn ensure_tray_icon(&mut self) {
+        if let Some(ref mut icon) = self.tray_icon {
+            let _ = icon.ensure_added();
+        } else if let Ok(icon) = TrayIcon::new_default(self.hwnd, WM_APP_TRAY) {
+            self.tray_icon = Some(icon);
+        }
+    }
+
+    fn restart_self(&mut self) {
+        self._app_bar = None;
+        self._embedded_glazewm = None;
+        self._taskbar_guard = None;
+        akita_win32::restore_all_taskbars();
+        if let Ok(exe) = std::env::current_exe() {
+            let candidate = exe.with_file_name("mado.exe");
+            let target = if candidate.exists() { candidate } else { exe };
+            let target_str = target.display().to_string().replace('\'', "''");
+            let script = format!("Start-Sleep -Milliseconds 700; Start-Process -FilePath '{target_str}'");
+            let _ = std::process::Command::new("powershell.exe")
+                .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn();
+        }
+        unsafe {
+            PostQuitMessage(0);
+        }
+    }
+
+    fn show_tray_menu(&mut self) {
+        let cmd = unsafe {
+            let Ok(menu) = CreatePopupMenu() else {
+                return;
+            };
+            let gaming_label = if self.gaming_mode {
+                w!("Desactivar Gaming Mode (Ctrl+Alt+G)")
+            } else {
+                w!("Activar Gaming Mode (Ctrl+Alt+G)")
+            };
+            let _ = AppendMenuW(
+                menu,
+                MF_STRING,
+                TRAY_CMD_GAMING_MODE as usize,
+                gaming_label,
+            );
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = AppendMenuW(
+                menu,
+                MF_STRING,
+                TRAY_CMD_OPEN_CONFIG as usize,
+                w!("Abrir configuración (config.toml)"),
+            );
+            let _ = AppendMenuW(
+                menu,
+                MF_STRING,
+                TRAY_CMD_SWITCH_NOTCH as usize,
+                w!("Cambiar a tema Notch"),
+            );
+            let autostart_flags = MF_STRING
+                | if self.config.autostart {
+                    MF_CHECKED
+                } else {
+                    MF_UNCHECKED
+                };
+            let _ = AppendMenuW(
+                menu,
+                autostart_flags,
+                TRAY_CMD_AUTOSTART as usize,
+                w!("Iniciar con Windows"),
+            );
+            let _ = AppendMenuW(
+                menu,
+                MF_STRING,
+                TRAY_CMD_RESTART as usize,
+                w!("Reiniciar Mado"),
+            );
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = AppendMenuW(menu, MF_STRING, TRAY_CMD_EXIT as usize, w!("Salir"));
+
+            let mut pt = POINT::default();
+            let _ = GetCursorPos(&raw mut pt);
+            let _ = SetForegroundWindow(self.hwnd);
+            let chosen = TrackPopupMenu(
+                menu,
+                TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD | TPM_NONOTIFY,
+                pt.x,
+                pt.y,
+                0,
+                self.hwnd,
+                None,
+            );
+            let _ = PostMessageW(self.hwnd, WM_NULL, WPARAM(0), LPARAM(0));
+            let _ = DestroyMenu(menu);
+            chosen.0 as u32
+        };
+
+        match cmd {
+            TRAY_CMD_GAMING_MODE => {
+                let next = !self.gaming_mode;
+                self.set_gaming_mode(next);
+            }
+            TRAY_CMD_OPEN_CONFIG => {
+                if let Ok(path) = AkitaConfig::default_path() {
+                    if !path.exists() {
+                        let _ = self.config.save_to(&path);
+                    }
+                    shell_open(&path.display().to_string());
+                }
+            }
+            TRAY_CMD_SWITCH_NOTCH => {
+                self.config.layout_theme = "notch".to_owned();
+                let _ = self.config.save();
+                self._app_bar = None;
+                self._embedded_glazewm = None;
+                self._taskbar_guard = None;
+                akita_win32::restore_all_taskbars();
+                if let Ok(exe) = std::env::current_exe() {
+                    let _ = std::process::Command::new(exe)
+                        .args(["--theme", "notch", "--switch-delay"])
+                        .spawn();
+                }
+                unsafe {
+                    PostQuitMessage(0);
+                }
+            }
+            TRAY_CMD_AUTOSTART => {
+                self.config.autostart = !self.config.autostart;
+                let _ = set_autostart(self.config.autostart);
+                let _ = self.config.save();
+                self.push_full_state();
+            }
+            TRAY_CMD_RESTART => self.restart_self(),
+            TRAY_CMD_EXIT => unsafe {
+                PostQuitMessage(0);
+            },
             _ => {}
         }
     }
@@ -2537,7 +2707,8 @@ fn spawn_extras_worker(
             };
 
             let mouse_battery = read_razer_mouse_battery().map(|m| (m.level, m.charging));
-            let todos = home_client::get_todos(&config.home_server);
+            let reminders_src = home_client::RemindersSource::from_config(&config);
+            let todos = home_client::get_todos(&reminders_src);
 
             let _ = tx.send(BgMsg::Extras {
                 gemini: last_gemini.clone(),
@@ -3142,6 +3313,17 @@ unsafe extern "system" fn wnd_proc(
             WM_APP_TRAY_UPD => {
                 shell.refresh_tray_snapshot();
                 shell.push_full_state();
+                return LRESULT(0);
+            }
+            WM_APP_TRAY => {
+                let event = (lparam.0 as u32) & 0xFFFF;
+                if event == WM_LBUTTONUP || event == WM_RBUTTONUP || event == WM_LBUTTONDBLCLK {
+                    shell.show_tray_menu();
+                }
+                return LRESULT(0);
+            }
+            m if shell.taskbar_created_msg != 0 && m == shell.taskbar_created_msg => {
+                shell.ensure_tray_icon();
                 return LRESULT(0);
             }
             WM_APP_WIN_TAP => {

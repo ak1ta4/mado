@@ -8,7 +8,7 @@ use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
     Shell_NotifyIconW,
 };
-use windows::Win32::UI::WindowsAndMessaging::{IDI_APPLICATION, LoadIconW};
+use windows::Win32::UI::WindowsAndMessaging::{HICON, IDI_APPLICATION, LoadIconW};
 use windows::core::PCWSTR;
 
 use crate::error::Win32Error;
@@ -18,6 +18,9 @@ use crate::error::Win32Error;
 pub struct TrayIcon {
     hwnd: HWND,
     id: u32,
+    callback_message: u32,
+    hicon: HICON,
+    tooltip: String,
     added: bool,
 }
 
@@ -68,8 +71,34 @@ impl TrayIcon {
         Ok(Self {
             hwnd,
             id,
+            callback_message,
+            hicon,
+            tooltip: tooltip.to_owned(),
             added: true,
         })
+    }
+
+    /// Ensures the icon is registered with Explorer's tray (e.g. after `TaskbarCreated` or
+    /// Explorer restart). Returns `true` if `NIM_ADD` succeeded, or leaves an already-present
+    /// icon untouched without flicker.
+    pub fn ensure_added(&mut self) -> bool {
+        let mut nid = NOTIFYICONDATAW {
+            cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: self.hwnd,
+            uID: self.id,
+            uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
+            uCallbackMessage: self.callback_message,
+            hIcon: self.hicon,
+            ..Default::default()
+        };
+        write_tooltip(&mut nid.szTip, &self.tooltip);
+
+        // SAFETY: `nid` is fully initialized with `cbSize`, valid `hWnd`, and static `hIcon`.
+        let ok = unsafe { Shell_NotifyIconW(NIM_ADD, &raw const nid).as_bool() };
+        if ok {
+            self.added = true;
+        }
+        ok
     }
 
     /// Updates the tray icon tooltip text.
@@ -86,6 +115,7 @@ impl TrayIcon {
         // SAFETY: `nid` is initialized with `cbSize`, `hWnd`, `uID`, and `NIF_TIP`.
         let ok = unsafe { Shell_NotifyIconW(NIM_MODIFY, &raw const nid).as_bool() };
         if ok {
+            tooltip.clone_into(&mut self.tooltip);
             Ok(())
         } else {
             Err(Win32Error::Message(

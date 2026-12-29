@@ -1023,6 +1023,9 @@ fn snapshot_json() -> Value {
             if ic.hidden || !alive {
                 continue;
             }
+            if ic.exe.eq_ignore_ascii_case("mado") {
+                continue;
+            }
             list.push(json!({
                 "key": key,
                 "pin": ic.pin,
