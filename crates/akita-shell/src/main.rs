@@ -37,6 +37,9 @@ fn main() -> ExitCode {
     }
 
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--switch-delay") {
+        std::thread::sleep(std::time::Duration::from_millis(450));
+    }
 
     if args.iter().any(|a| a == "--version") {
         println!("mado {}", env!("CARGO_PKG_VERSION"));

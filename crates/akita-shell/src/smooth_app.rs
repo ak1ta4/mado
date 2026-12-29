@@ -1473,11 +1473,15 @@ impl SmoothShell {
                 self.config.layout_theme = normalized.to_owned();
                 let _ = self.config.save();
                 if normalized == "notch" {
+                    // Drop AppBar, TaskbarGuard, and EmbeddedGlazeWm BEFORE spawning Notch so the
+                    // outgoing process never tears down the new process's AppBar work area!
+                    self._app_bar = None;
+                    self._embedded_glazewm = None;
                     self._taskbar_guard = None;
                     akita_win32::restore_all_taskbars();
                     if let Ok(exe) = std::env::current_exe() {
                         let _ = std::process::Command::new(exe)
-                            .args(["--theme", "notch"])
+                            .args(["--theme", "notch", "--switch-delay"])
                             .spawn();
                     }
                     unsafe {

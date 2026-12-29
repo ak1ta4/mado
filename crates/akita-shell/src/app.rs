@@ -1123,9 +1123,11 @@ impl ShellApp {
                         "switch-islands" => {
                             self.config.layout_theme = "islands".to_owned();
                             let _ = self.config.save();
+                            self.app_bar = None;
+                            self.embedded_glazewm = None;
                             if let Ok(exe) = std::env::current_exe() {
                                 let _ = std::process::Command::new(exe)
-                                    .args(["--theme", "islands"])
+                                    .args(["--theme", "islands", "--switch-delay"])
                                     .spawn();
                             }
                             unsafe {
