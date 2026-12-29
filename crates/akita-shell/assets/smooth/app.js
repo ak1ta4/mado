@@ -1170,15 +1170,22 @@
     ];
     const pickWin = (wins, re, fallback) => {
       const found = wins.find((w) => re.test(String(w.label || '')));
-      return found && found.used != null ? found.used : fallback;
+      return {
+        value: found && found.used != null ? found.used : fallback,
+        reset: found && found.reset ? fmtReset(found.reset) : '',
+      };
     };
+    const agy7 = pickWin(agyWindows, /7d|seman|week/i, q.agy7d);
+    const agy5 = pickWin(agyWindows, /5h/i, q.agy5h);
+    const oc7 = pickWin(ocWindows, /7d|seman|week/i, q.oc7d);
+    const oc5 = pickWin(ocWindows, /5h/i, q.oc5h);
     const cards = [
       {
         name: 'Antigravity',
         accent: 'var(--aqua)',
         rings: [
-          { short: '7d', caption: 'Semanal', value: pickWin(agyWindows, /7d|seman|week/i, q.agy7d) },
-          { short: '5h', caption: '5 horas', value: pickWin(agyWindows, /5h/i, q.agy5h) },
+          { tag: 'Semanal · 7d', value: agy7.value, reset: agy7.reset },
+          { tag: '5 horas · 5h', value: agy5.value, reset: agy5.reset },
         ],
         windows: agyWindows,
       },
@@ -1186,8 +1193,8 @@
         name: 'OpenCode Go',
         accent: 'var(--purple)',
         rings: [
-          { short: '7d', caption: 'Semanal', value: pickWin(ocWindows, /7d|seman|week/i, q.oc7d) },
-          { short: '5h', caption: '5 horas', value: pickWin(ocWindows, /5h/i, q.oc5h) },
+          { tag: 'Semanal · 7d', value: oc7.value, reset: oc7.reset },
+          { tag: '5 horas · 5h', value: oc5.value, reset: oc5.reset },
         ],
         windows: ocWindows,
       },
@@ -1205,6 +1212,7 @@
         const col = hasVal ? quotaColor(pct) : 'var(--text-muted)';
         return `
           <div class="donut-item">
+            <span class="donut-tag">${escHtml(r.tag)}</span>
             <div class="donut-wrap">
               <svg class="donut-svg" viewBox="0 0 108 108">
                 <circle class="donut-bg" cx="54" cy="54" r="44"/>
@@ -1212,10 +1220,10 @@
               </svg>
               <div class="donut-center">
                 <span class="donut-pct">${hasVal ? `${pct}%` : '--'}</span>
-                <span class="donut-sub">${escHtml(r.short)}</span>
+                <span class="donut-sub">usado</span>
               </div>
             </div>
-            <span class="donut-caption">${escHtml(r.caption)}</span>
+            <span class="donut-caption">${r.reset ? `↻ ${escHtml(r.reset)}` : ''}</span>
           </div>
         `;
       };
@@ -1234,30 +1242,15 @@
 
         return `
           <div class="ai-donut-card">
+            <div class="ai-prov-title"><span class="kicker-dot" style="background:${c.accent}"></span>${escHtml(c.name)}</div>
             <div class="ai-donuts-pair">
               ${c.rings.map(renderRing).join('')}
             </div>
-            <div class="ai-prov-title"><span class="kicker-dot" style="background:${c.accent}"></span>${escHtml(c.name)}</div>
             <div class="ai-win-rows">${rows}</div>
           </div>
         `;
       }).join('');
     }
-
-    // Footer Local AI link status
-    const lai = state.localAi || {};
-    const fDot = $('ai-foot-dot');
-    fDot.className = 'status-dot inline' + (lai.state === 'loaded' ? ' loaded' : lai.state === 'loading' ? ' loading' : '');
-    const footPf = Number(lai.prefill?.tokS || 0);
-    const footGn = Number(lai.gen?.tokS || 0);
-    const footRates = footPf > 0
-      ? `${footGn.toFixed(1)} tok/s · prefill ${footPf.toFixed(0)} tok/s`
-      : `${footGn.toFixed(1)} tok/s`;
-    $('ai-foot-text').textContent = lai.state === 'loaded'
-      ? `IA Local cargada · ${lai.activeName || lai.selected || 'Modelo'} (:${lai.port || 8085}) · ${footRates}`
-      : lai.state === 'loading'
-        ? `Cargando ${lai.activeName || lai.selected || 'modelo'} (:${lai.port || 8085})...`
-        : 'IA Local en espera (0 GB VRAM)';
   }
 
   function renderLocalAi() {
@@ -1762,7 +1755,6 @@
   document.querySelectorAll('.hub-tab').forEach((tab) => {
     tab.addEventListener('click', () => openHub(tab.dataset.hubTab));
   });
-  $('ai-goto-local').addEventListener('click', () => openHub('localai'));
 
   $('btn-tray').addEventListener('click', () => openCompact('tray', $('btn-tray')));
   $('btn-power').addEventListener('click', () => openCompact('power', $('btn-power')));
@@ -1820,6 +1812,22 @@
     setCalLarge(false);
     renderTodos(state && state.todos);
   });
+  // Mouse wheel scrolling on expanded multi-month calendar (steps 1 row = 3 months per tick)
+  const calCard = document.querySelector('.resumen-cal');
+  if (calCard) {
+    let calWheelAt = 0;
+    calCard.addEventListener('wheel', (e) => {
+      if (!calLarge) return;
+      e.preventDefault();
+      const now = Date.now();
+      if (now - calWheelAt < 130) return;
+      const dy = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+      if (Math.abs(dy) < 4) return;
+      calWheelAt = now;
+      calDate.setMonth(calDate.getMonth() + (dy > 0 ? 3 : -3));
+      renderCalendar();
+    }, { passive: false });
+  }
   $('todo-clear-due').addEventListener('click', () => { selectedDayKey = ''; $('todo-date').value = ''; $('todo-time').value = ''; renderCalendar(); renderTodos(state && state.todos); });
   $('todo-filter-all').addEventListener('click', () => { selectedDayKey = ''; $('todo-date').value = ''; renderCalendar(); renderTodos(state && state.todos); });
   $('todo-date').addEventListener('change', (e) => { selectedDayKey = e.target.value || ''; renderCalendar(); renderTodos(state && state.todos); });
