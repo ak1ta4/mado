@@ -494,3 +494,65 @@ pub fn list_top_processes(limit: usize) -> Vec<ProcessSummary> {
     list.truncate(limit);
     list
 }
+
+/// Fast snapshot of running processes relevant to Local AI detection (`tintero` / `llama-server`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LocalAiProcessHint {
+    pub tintero_exe: bool,
+    pub llama_server_exe: bool,
+    pub has_script_host: bool,
+}
+
+/// Scans the Win32 process snapshot (<1 ms, no subprocess) for native `tintero` / `llama-server`
+/// binaries and script hosts (`python`/`powershell`/`pwsh`) that may be launching `tintero-qwen4.ps1`
+/// or `tintero.py`.
+pub fn detect_local_ai_process_hint() -> LocalAiProcessHint {
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+
+    let mut hint = LocalAiProcessHint::default();
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return hint;
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        if Process32FirstW(snap, &raw mut entry).is_ok() {
+            loop {
+                let end = entry
+                    .szExeFile
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(entry.szExeFile.len());
+                let raw_name = String::from_utf16_lossy(&entry.szExeFile[..end]);
+                let stem = raw_name
+                    .strip_suffix(".exe")
+                    .or_else(|| raw_name.strip_suffix(".EXE"))
+                    .unwrap_or(&raw_name);
+                let lower = stem.to_ascii_lowercase();
+                if lower == "tintero"
+                    || lower.starts_with("tintero-")
+                    || lower.starts_with("tintero_")
+                {
+                    hint.tintero_exe = true;
+                } else if lower == "llama-server" {
+                    hint.llama_server_exe = true;
+                } else if matches!(
+                    lower.as_str(),
+                    "python" | "pythonw" | "powershell" | "pwsh"
+                ) {
+                    hint.has_script_host = true;
+                }
+                if Process32NextW(snap, &raw mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snap);
+    }
+    hint
+}

@@ -1935,6 +1935,12 @@ pub fn run(config: AkitaConfig) -> Result<(), String> {
         ipc_rx,
         Arc::clone(&shutdown_flag),
     )?);
+    let local_ai_worker_handle = spawn_local_ai_worker(
+        hwnd,
+        Arc::clone(&app.local_ai),
+        app.bg_tx.clone(),
+        Arc::clone(&shutdown_flag),
+    );
     let app_ptr = Box::into_raw(app);
 
     // SAFETY: `hwnd` is valid and `app_ptr` lives until after the `GetMessageW` loop exits.
@@ -1974,6 +1980,7 @@ pub fn run(config: AkitaConfig) -> Result<(), String> {
     }
 
     let _ = worker_handle.join();
+    let _ = local_ai_worker_handle.join();
     info!("akita-shell exited cleanly");
     Ok(())
 }
@@ -2172,6 +2179,50 @@ fn spawn_background_worker(
                 }
                 std::thread::sleep(Duration::from_secs(1));
                 secs_since_extras += 1;
+            }
+        }
+    })
+}
+
+fn spawn_local_ai_worker(
+    hwnd: HWND,
+    local_ai: Arc<Mutex<LocalAiManager>>,
+    tx: Sender<BgMessage>,
+    shutdown: Arc<AtomicBool>,
+) -> std::thread::JoinHandle<()> {
+    let hwnd_raw = hwnd.0 as usize;
+    std::thread::spawn(move || {
+        let mut last_serialized = String::new();
+        while !shutdown.load(Ordering::Relaxed) {
+            let status = local_ai
+                .lock()
+                .map(|mut m| m.status_json())
+                .unwrap_or_else(|_| json!({}));
+            let is_active = matches!(
+                status.get("state").and_then(Value::as_str),
+                Some("loaded" | "loading")
+            );
+            let serialized = serde_json::to_string(&status).unwrap_or_default();
+            if serialized != last_serialized {
+                last_serialized = serialized;
+                if tx
+                    .send(BgMessage::NativeEmit(json!({
+                        "type": "local-ai",
+                        "data": status
+                    })))
+                    .is_err()
+                {
+                    break;
+                }
+                post_bg_wakeup(hwnd_raw);
+            }
+
+            let sleep_ticks = if is_active { 15 } else { 20 };
+            for _ in 0..sleep_ticks {
+                if shutdown.load(Ordering::Relaxed) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(100));
             }
         }
     })

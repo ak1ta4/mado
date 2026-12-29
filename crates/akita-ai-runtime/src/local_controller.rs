@@ -257,92 +257,202 @@ impl Drop for LocalAiController {
 }
 
 fn fetch_http_metrics_raw(host: &str, port: u16) -> Option<String> {
+    fetch_http_get_body(host, port, "/metrics")
+        .or_else(|| fetch_http_get_body(host, port, "/metrics/prometheus"))
+}
+
+fn fetch_http_get_body(host: &str, port: u16, path: &str) -> Option<String> {
     let addr: SocketAddr = format!("{host}:{port}").to_socket_addrs().ok()?.next()?;
     let mut stream = TcpStream::connect_timeout(&addr, TELEMETRY_TIMEOUT).ok()?;
     let _ = stream.set_read_timeout(Some(TELEMETRY_TIMEOUT));
     let _ = stream.set_write_timeout(Some(TELEMETRY_TIMEOUT));
 
-    let req = format!("GET /metrics HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\n\r\n");
+    let req = format!("GET {path} HTTP/1.0\r\nHost: {host}:{port}\r\nConnection: close\r\n\r\n");
     stream.write_all(req.as_bytes()).ok()?;
 
     let mut buf = String::new();
-    stream.read_to_string(&mut buf).ok()?;
-    extract_http_body(&buf).map(ToOwned::to_owned)
+    let _ = stream.read_to_string(&mut buf);
+    let (headers, body) = split_http_response(&buf)?;
+    let status = headers
+        .lines()
+        .next()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|s| s.parse::<u16>().ok())
+        .unwrap_or(0);
+    if !(200..300).contains(&status) {
+        return None;
+    }
+    Some(body.to_owned())
 }
 
-fn extract_http_body(raw_response: &str) -> Option<&str> {
-    if let Some((_, body)) = raw_response.split_once("\r\n\r\n") {
-        Some(body)
-    } else if let Some((_, body)) = raw_response.split_once("\n\n") {
-        Some(body)
+fn split_http_response(raw_response: &str) -> Option<(&str, &str)> {
+    if let Some((hdr, body)) = raw_response.split_once("\r\n\r\n") {
+        Some((hdr, body))
+    } else if let Some((hdr, body)) = raw_response.split_once("\n\n") {
+        Some((hdr, body))
     } else {
         None
     }
 }
 
-/// Passively checks whether any local process is listening on `port` without opening a socket.
+/// Passively checks whether any local process is listening on `port` (IPv4 or IPv6)
+/// without opening a socket.
 #[cfg(windows)]
 pub fn is_tcp_port_listening_passive(port: u16) -> bool {
+    is_tcp_port_listening_v4(port) || is_tcp_port_listening_v6(port)
+}
+
+#[cfg(windows)]
+fn is_tcp_port_listening_v4(port: u16) -> bool {
     use windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, NO_ERROR};
     use windows::Win32::NetworkManagement::IpHelper::{
-        GetExtendedTcpTable, MIB_TCP_STATE_LISTEN, MIB_TCPTABLE_OWNER_PID,
+        GetExtendedTcpTable, MIB_TCP_STATE_LISTEN, MIB_TCPROW_OWNER_PID, MIB_TCPTABLE_OWNER_PID,
         TCP_TABLE_OWNER_PID_LISTENER,
     };
     use windows::Win32::Networking::WinSock::AF_INET;
 
     let mut size: u32 = 0;
-    // SAFETY: Querying required buffer size with null pointer and size = 0.
-    let first = unsafe {
-        GetExtendedTcpTable(
-            None,
-            &raw mut size,
-            false,
-            u32::from(AF_INET.0),
-            TCP_TABLE_OWNER_PID_LISTENER,
-            0,
-        )
+    for _ in 0..3 {
+        // SAFETY: Querying required buffer size with null pointer when `size == 0`.
+        if size == 0 {
+            let first = unsafe {
+                GetExtendedTcpTable(
+                    None,
+                    &raw mut size,
+                    false,
+                    u32::from(AF_INET.0),
+                    TCP_TABLE_OWNER_PID_LISTENER,
+                    0,
+                )
+            };
+            if first != ERROR_INSUFFICIENT_BUFFER.0 && first != NO_ERROR.0 {
+                return false;
+            }
+            if size == 0 {
+                return false;
+            }
+        }
+
+        // Add headroom so newly opened sockets between calls do not fail with ERROR_INSUFFICIENT_BUFFER.
+        let alloc_bytes = (size as usize).saturating_add(1024);
+        let word_count = alloc_bytes.div_ceil(std::mem::size_of::<u32>());
+        let mut buffer = vec![0_u32; word_count];
+        let byte_len = buffer.len() * std::mem::size_of::<u32>();
+        let mut cap = byte_len as u32;
+
+        // SAFETY: `buffer` has `cap` bytes allocated and is 4-byte aligned.
+        let res = unsafe {
+            GetExtendedTcpTable(
+                Some(buffer.as_mut_ptr().cast()),
+                &raw mut cap,
+                false,
+                u32::from(AF_INET.0),
+                TCP_TABLE_OWNER_PID_LISTENER,
+                0,
+            )
+        };
+        if res == ERROR_INSUFFICIENT_BUFFER.0 {
+            size = cap;
+            continue;
+        }
+        if res != NO_ERROR.0 || buffer.is_empty() {
+            return false;
+        }
+
+        // SAFETY: `MIB_TCPTABLE_OWNER_PID` is 4-byte aligned and starts with `dwNumEntries: u32`.
+        let table = unsafe { &*buffer.as_ptr().cast::<MIB_TCPTABLE_OWNER_PID>() };
+        let count = table.dwNumEntries as usize;
+        let rows_ptr = table.table.as_ptr();
+        let header_bytes = std::mem::size_of::<u32>();
+        let row_bytes = std::mem::size_of::<MIB_TCPROW_OWNER_PID>();
+        if byte_len < header_bytes + count.saturating_mul(row_bytes) {
+            return false;
+        }
+
+        // SAFETY: `count` rows fit inside `buffer` as verified above.
+        let rows = unsafe { std::slice::from_raw_parts(rows_ptr, count) };
+        return rows.iter().any(|row| {
+            row.dwState == MIB_TCP_STATE_LISTEN.0 as u32
+                && u16::from_be(row.dwLocalPort as u16) == port
+        });
+    }
+    false
+}
+
+#[cfg(windows)]
+fn is_tcp_port_listening_v6(port: u16) -> bool {
+    use windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, NO_ERROR};
+    use windows::Win32::NetworkManagement::IpHelper::{
+        GetExtendedTcpTable, MIB_TCP_STATE_LISTEN, MIB_TCP6ROW_OWNER_PID, MIB_TCP6TABLE_OWNER_PID,
+        TCP_TABLE_OWNER_PID_LISTENER,
     };
-    if first != ERROR_INSUFFICIENT_BUFFER.0 && first != NO_ERROR.0 {
-        return false;
-    }
-    if size == 0 {
-        return false;
-    }
+    use windows::Win32::Networking::WinSock::AF_INET6;
 
-    let word_count = (size as usize).div_ceil(std::mem::size_of::<u32>());
-    let mut buffer = vec![0_u32; word_count];
-    let byte_len = buffer.len() * std::mem::size_of::<u32>();
-    // SAFETY: `buffer` has at least `size` bytes allocated and is 4-byte aligned.
-    let res = unsafe {
-        GetExtendedTcpTable(
-            Some(buffer.as_mut_ptr().cast()),
-            &raw mut size,
-            false,
-            u32::from(AF_INET.0),
-            TCP_TABLE_OWNER_PID_LISTENER,
-            0,
-        )
-    };
-    if res != NO_ERROR.0 || buffer.is_empty() {
-        return false;
-    }
+    let mut size: u32 = 0;
+    for _ in 0..3 {
+        if size == 0 {
+            // SAFETY: Querying required buffer size with null pointer.
+            let first = unsafe {
+                GetExtendedTcpTable(
+                    None,
+                    &raw mut size,
+                    false,
+                    u32::from(AF_INET6.0),
+                    TCP_TABLE_OWNER_PID_LISTENER,
+                    0,
+                )
+            };
+            if first != ERROR_INSUFFICIENT_BUFFER.0 && first != NO_ERROR.0 {
+                return false;
+            }
+            if size == 0 {
+                return false;
+            }
+        }
 
-    // SAFETY: `MIB_TCPTABLE_OWNER_PID` is 4-byte aligned and starts with `dwNumEntries: u32`.
-    let table = unsafe { &*buffer.as_ptr().cast::<MIB_TCPTABLE_OWNER_PID>() };
-    let count = table.dwNumEntries as usize;
-    let rows_ptr = table.table.as_ptr();
-    let header_bytes = std::mem::size_of::<u32>();
-    let row_bytes =
-        std::mem::size_of::<windows::Win32::NetworkManagement::IpHelper::MIB_TCPROW_OWNER_PID>();
-    if byte_len < header_bytes + count.saturating_mul(row_bytes) {
-        return false;
-    }
+        let alloc_bytes = (size as usize).saturating_add(1024);
+        let word_count = alloc_bytes.div_ceil(std::mem::size_of::<u32>());
+        let mut buffer = vec![0_u32; word_count];
+        let byte_len = buffer.len() * std::mem::size_of::<u32>();
+        let mut cap = byte_len as u32;
 
-    // SAFETY: `count` rows fit inside `buffer` as verified above.
-    let rows = unsafe { std::slice::from_raw_parts(rows_ptr, count) };
-    rows.iter().any(|row| {
-        row.dwState == MIB_TCP_STATE_LISTEN.0 as u32 && u16::from_be(row.dwLocalPort as u16) == port
-    })
+        // SAFETY: `buffer` has `cap` bytes allocated and is 4-byte aligned.
+        let res = unsafe {
+            GetExtendedTcpTable(
+                Some(buffer.as_mut_ptr().cast()),
+                &raw mut cap,
+                false,
+                u32::from(AF_INET6.0),
+                TCP_TABLE_OWNER_PID_LISTENER,
+                0,
+            )
+        };
+        if res == ERROR_INSUFFICIENT_BUFFER.0 {
+            size = cap;
+            continue;
+        }
+        if res != NO_ERROR.0 || buffer.is_empty() {
+            return false;
+        }
+
+        // SAFETY: `MIB_TCP6TABLE_OWNER_PID` is 4-byte aligned and starts with `dwNumEntries: u32`.
+        let table = unsafe { &*buffer.as_ptr().cast::<MIB_TCP6TABLE_OWNER_PID>() };
+        let count = table.dwNumEntries as usize;
+        let rows_ptr = table.table.as_ptr();
+        let header_bytes = std::mem::size_of::<u32>();
+        let row_bytes = std::mem::size_of::<MIB_TCP6ROW_OWNER_PID>();
+        if byte_len < header_bytes + count.saturating_mul(row_bytes) {
+            return false;
+        }
+
+        // SAFETY: `count` rows fit inside `buffer` as verified above.
+        let rows = unsafe { std::slice::from_raw_parts(rows_ptr, count) };
+        return rows.iter().any(|row| {
+            row.dwState == MIB_TCP_STATE_LISTEN.0 as u32
+                && u16::from_be(row.dwLocalPort as u16) == port
+        });
+    }
+    false
 }
 
 #[cfg(not(windows))]

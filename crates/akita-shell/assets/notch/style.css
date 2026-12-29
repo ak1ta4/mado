@@ -438,9 +438,16 @@ input[type=range].muted::-webkit-slider-runnable-track { background: linear-grad
 .bar-btn { padding: 0 8px; }
 /* Consumo de Gemini y batería del ratón */
 .bar-usage, .bar-mouse { gap: 6px; font-variant-numeric: tabular-nums; }
-.bar-gemini, .bar-opencode { cursor: pointer; }
+.bar-gemini, .bar-opencode, .bar-localai { cursor: pointer; }
 .bar-gemini > svg { color: #6ea8fe; fill: currentColor; stroke: none; }
 .bar-opencode > svg { color: #8ec07c; }
+.bar-localai .lai-dot { width: 6px; height: 6px; border-radius: 50%; background: #7ee787; box-shadow: 0 0 6px #7ee787; flex-shrink: 0; }
+.bar-localai.loading .lai-dot { background: #f5b14c; box-shadow: 0 0 6px #f5b14c; animation: barLaiPulse 1.2s ease-in-out infinite; }
+.bar-localai.busy .lai-dot { animation: barLaiPulse 0.9s ease-in-out infinite; }
+.bar-localai .lai-lbl { color: var(--fg); font-weight: 600; }
+.bar-localai .st { color: #7ee787; }
+.bar-localai.loading .st { color: #f5b14c; }
+@keyframes barLaiPulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(0.85); } }
 .bar-gemini .st, .bar-opencode .st { display: inline-flex; align-items: baseline; }
 .bar-gemini .st + .st, .bar-opencode .st + .st { margin-left: 2px; }
 .bar-gemini .gemini-reset { color: var(--sub); }

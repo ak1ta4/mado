@@ -411,22 +411,50 @@ pub fn parse_prometheus_metrics(text: &str) -> ExtendedLocalAiTelemetry {
         match metric {
             "llamacpp:predicted_tokens_seconds"
             | "llama_predicted_tokens_seconds"
+            | "tintero:predicted_tokens_seconds"
+            | "tintero_predicted_tokens_seconds"
+            | "tintero:decode_tokens_per_second"
+            | "tintero_decode_tokens_per_second"
+            | "tintero:decode_tok_s"
+            | "tintero_decode_tok_s"
+            | "tintero:gen_tok_s"
+            | "tintero_gen_tok_s"
             | "tokens_per_sec" => {
                 out.gen_tok_s = val as f32;
                 out.base.tokens_per_sec = val as f32;
             }
-            "llamacpp:prompt_tokens_seconds" | "llama_prompt_tokens_seconds" => {
+            "llamacpp:prompt_tokens_seconds"
+            | "llama_prompt_tokens_seconds"
+            | "tintero:prompt_tokens_seconds"
+            | "tintero_prompt_tokens_seconds"
+            | "tintero:prefill_tokens_per_second"
+            | "tintero_prefill_tokens_per_second"
+            | "tintero:prefill_tok_s"
+            | "tintero_prefill_tok_s" => {
                 out.prefill_tok_s = val as f32;
             }
             "llamacpp:requests_processing"
             | "llama_requests_processing"
-            | "llamacpp:slots_active" => {
+            | "llamacpp:slots_active"
+            | "tintero:requests_processing"
+            | "tintero_requests_processing"
+            | "tintero:active_requests"
+            | "tintero_active_requests" => {
                 out.base.active_slots = val.max(0.0) as u32;
             }
-            "llamacpp:vram_used_mb" | "vram_used_mb" => {
+            "llamacpp:vram_used_mb"
+            | "tintero:vram_used_mb"
+            | "tintero_vram_used_mb"
+            | "vram_used_mb" => {
                 out.base.vram_used_mb = val.max(0.0) as u32;
             }
-            "llamacpp:cache_hit_tokens" | "llamacpp:n_cache_hit_tokens" => {
+            "llamacpp:cache_hit_tokens"
+            | "llamacpp:n_cache_hit_tokens"
+            | "llamacpp:prompt_tokens_cached_total"
+            | "tintero:prompt_tokens_cached_total"
+            | "tintero_prompt_tokens_cached_total"
+            | "tintero:cache_hit_tokens"
+            | "tintero_cache_hit_tokens" => {
                 out.cache_hit_tokens = val.max(0.0) as u64;
             }
             _ => {}

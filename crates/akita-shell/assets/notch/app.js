@@ -262,6 +262,7 @@ notch.onNative((msg) => {
   if (msg.type === 'layouts') { S.layouts = msg.list || []; renderLayouts(); return; }
   if (msg.type === 'tray') { S.tray = msg.list || []; renderTray(); renderBarTray(); return; }
   if (msg.type === 'bar-extras') { renderBarExtras(msg.data); return; }
+  if (msg.type === 'local-ai') { renderLocalAi(msg.data); return; }
   if (msg.type === 'audio-toast') { showSoundToast(msg.title || 'Playback Device', msg.device || ''); return; }
   if (msg.type === 'autostart') { if (S.cfg) S.cfg.autostart = !!msg.enabled; return; }
   if (msg.type !== 'state') return;
@@ -892,8 +893,56 @@ function sparkSvg(vals, active) {
   return `<svg class="lai-spark ${active ? 'on' : ''}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
     <path class="area" d="${area}"/><path class="line" d="${line}"/></svg>`;
 }
+let lastBarLocalAiHtml = '';
+function renderBarLocalAi(st) {
+  const el = $('barLocalAi');
+  if (!el) return;
+  const loaded = st && st.state === 'loaded';
+  const loading = st && st.state === 'loading';
+  const visible = !!(loaded || loading);
+  const wasHidden = el.hidden;
+  el.hidden = !visible;
+  if (!visible) {
+    lastBarLocalAiHtml = '';
+    if (!wasHidden) scheduleFit();
+    return;
+  }
+  const p = st.prefill || { tokS: 0 };
+  const g = st.gen || { tokS: 0 };
+  const pfTokS = Number(p.tokS || 0);
+  const gnTokS = Number(g.tokS || 0);
+  const port = st.port || (st.engine === 'tintero' ? 8085 : 8080);
+  const shortLabel = st.engine === 'tintero' || port === 8085
+    ? 'Tintero'
+    : (st.activeName || 'Llama').split(/\s+/)[0];
+  let rateTxt = `:${port}`;
+  if (loading) {
+    rateTxt = 'Cargando…';
+  } else if (st.prefillActive && pfTokS > 0) {
+    rateTxt = `P ${Math.round(pfTokS)} t/s`;
+  } else if (gnTokS > 0) {
+    rateTxt = pfTokS > 0 && st.processing
+      ? `${gnTokS.toFixed(1)} t/s · P ${Math.round(pfTokS)}`
+      : `${gnTokS.toFixed(1)} t/s`;
+  } else if (pfTokS > 0) {
+    rateTxt = `P ${Math.round(pfTokS)} t/s`;
+  }
+  const cls = `bar-btn bar-usage bar-localai${loading ? ' loading' : ''}${loaded && st.processing ? ' busy' : ''}`;
+  const html = `<span class="lai-dot"></span><span class="lai-lbl">${esc(shortLabel)}</span><span class="st">${esc(rateTxt)}</span>`;
+  const vram = st.gpu && st.gpu.usedGb != null ? ` · ${Number(st.gpu.usedGb).toFixed(1)} GB VRAM` : '';
+  el.title = loading
+    ? `IA Local cargando · ${st.activeName || shortLabel} (:${port})`
+    : `${st.activeName || shortLabel} (:${port})${vram}\nGen: ${gnTokS.toFixed(1)} tok/s · Prefill: ${pfTokS.toFixed(1)} tok/s`;
+  if (el.className !== cls) el.className = cls;
+  if (html !== lastBarLocalAiHtml || wasHidden) {
+    lastBarLocalAiHtml = html;
+    el.innerHTML = html;
+    scheduleFit();
+  }
+}
 function renderLocalAi(st) {
   localAiState = st;
+  renderBarLocalAi(st);
   const host = $('localAi');
   if (!host || !st) return;
   const loaded = st.state === 'loaded';
@@ -1021,7 +1070,7 @@ function scheduleFit() { cancelAnimationFrame(fitRaf); fitRaf = requestAnimation
 function fitBar() {
   const right = document.querySelector('.bar-right');
   const trayItems = [...$('barTray').querySelectorAll('.bar-tray-item:not(.more-tray)')];
-  const steps = [$('barNet'), $('barStats'), $('barMediaTxt'), $('barOpencode'), $('barGemini'), $('barMouse'), $('barKbd')].filter(Boolean);
+  const steps = [$('barNet'), $('barStats'), $('barMediaTxt'), $('barOpencode'), $('barGemini'), $('barLocalAi'), $('barMouse'), $('barKbd')].filter(Boolean);
   [...steps, ...trayItems].forEach((el) => el.classList.remove('fit-hidden'));
   const over = () => right.scrollWidth > right.clientWidth + 1;
   for (const el of steps) { if (!over()) return; el.classList.add('fit-hidden'); }

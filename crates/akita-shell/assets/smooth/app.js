@@ -727,11 +727,52 @@
     setQ('bar-oc-7d', q.oc7d);
     setQ('bar-oc-30d', q.oc30d);
 
-    // Subtle green dot next to AI quotas ONLY when Local AI model is loaded/loading
+    // Live Local AI pill in right island (Tintero :8085 / llama-server :8080)
     const lai = state.localAi || {};
+    const laiBtn = $('btn-lai');
     const laiDot = $('bar-lai-dot');
-    if (laiDot) {
-      laiDot.classList.toggle('hidden', lai.state !== 'loaded' && lai.state !== 'loading');
+    const laiName = $('bar-lai-name');
+    const laiRate = $('bar-lai-rate');
+    if (laiBtn) {
+      const isLoaded = lai.state === 'loaded';
+      const isLoading = lai.state === 'loading';
+      const visible = isLoaded || isLoading;
+      laiBtn.classList.toggle('hidden', !visible);
+      laiBtn.classList.toggle('loading', isLoading);
+      if (visible) {
+        const pfTokS = Number(lai.prefill?.tokS || 0);
+        const gnTokS = Number(lai.gen?.tokS || 0);
+        const port = lai.port || (lai.engine === 'tintero' ? 8085 : 8080);
+        const shortLabel = lai.engine === 'tintero' || port === 8085
+          ? 'Tintero'
+          : (lai.activeName || 'Llama').split(/\s+/)[0];
+        if (laiDot) {
+          laiDot.classList.toggle('loading', isLoading);
+          laiDot.classList.toggle('busy', isLoaded && !!lai.processing);
+        }
+        if (laiName) laiName.textContent = shortLabel;
+        if (laiRate) {
+          if (isLoading) {
+            laiRate.textContent = 'Cargando…';
+          } else if (lai.prefillActive && pfTokS > 0) {
+            laiRate.textContent = `P ${Math.round(pfTokS)} t/s`;
+          } else if (gnTokS > 0) {
+            laiRate.textContent = pfTokS > 0 && lai.processing
+              ? `${gnTokS.toFixed(1)} t/s · P ${Math.round(pfTokS)}`
+              : `${gnTokS.toFixed(1)} t/s`;
+          } else if (pfTokS > 0) {
+            laiRate.textContent = `P ${Math.round(pfTokS)} t/s`;
+          } else {
+            laiRate.textContent = `:${port}`;
+          }
+        }
+        const vramTxt = lai.gpu && lai.gpu.usedGb != null
+          ? ` · ${Number(lai.gpu.usedGb).toFixed(1)} GB VRAM`
+          : '';
+        laiBtn.title = isLoading
+          ? `IA Local cargando · ${lai.activeName || shortLabel} (:${port})`
+          : `${lai.activeName || shortLabel} (:${port})${vramTxt}\nGen: ${gnTokS.toFixed(1)} tok/s · Prefill: ${pfTokS.toFixed(1)} tok/s`;
+      }
     }
 
     // Audio volume in bar
@@ -1106,10 +1147,15 @@
     const lai = state.localAi || {};
     const fDot = $('ai-foot-dot');
     fDot.className = 'status-dot inline' + (lai.state === 'loaded' ? ' loaded' : lai.state === 'loading' ? ' loading' : '');
+    const footPf = Number(lai.prefill?.tokS || 0);
+    const footGn = Number(lai.gen?.tokS || 0);
+    const footRates = footPf > 0
+      ? `${footGn.toFixed(1)} tok/s · prefill ${footPf.toFixed(0)} tok/s`
+      : `${footGn.toFixed(1)} tok/s`;
     $('ai-foot-text').textContent = lai.state === 'loaded'
-      ? `IA Local cargada · ${lai.activeName || lai.selected || 'Modelo'} · ${Number(lai.gen?.tokS || 0).toFixed(1)} tok/s`
+      ? `IA Local cargada · ${lai.activeName || lai.selected || 'Modelo'} (:${lai.port || 8085}) · ${footRates}`
       : lai.state === 'loading'
-        ? `Cargando ${lai.activeName || lai.selected || 'modelo'}...`
+        ? `Cargando ${lai.activeName || lai.selected || 'modelo'} (:${lai.port || 8085})...`
         : 'IA Local en espera (0 GB VRAM)';
   }
 
@@ -1128,26 +1174,28 @@
     title.textContent = isLoaded ? 'Loaded' : isLoading ? 'Cargando...' : st === 'error' ? 'Error' : 'En espera';
 
     const gpu = lai.gpu || {};
-    const modelName = lai.activeName || (lai.models || []).find((m) => m.id === lai.selected)?.name || lai.selected || 'Sin modelo';
+    const activeModelId = lai.activeId || lai.selected;
+    const modelName = lai.activeName || (lai.models || []).find((m) => m.id === activeModelId)?.name || activeModelId || 'Sin modelo';
     const vramTxt = gpu.usedGb != null && gpu.totalGb != null
       ? `${Number(gpu.usedGb).toFixed(1)} / ${Number(gpu.totalGb).toFixed(0)} GB VRAM`
       : 'GPU local';
+    const portTag = (isLoaded || isLoading) && lai.port ? ` · :${lai.port}` : '';
     $('lai-state-sub').textContent = st === 'error' && lai.error
       ? lai.error
-      : `${modelName} · ${vramTxt}`;
+      : `${modelName}${portTag} · ${vramTxt}`;
 
     $('lai-master-toggle').checked = isLoaded || isLoading;
 
     // Models strip (strict DOM diff)
     const models = Array.isArray(lai.models) ? lai.models : [];
     const mRow = $('lai-models-row');
-    const mSig = models.map((m) => `${m.id}:${m.id === lai.selected ? 1 : 0}:${m.exists ? 1 : 0}`).join('|');
+    const mSig = models.map((m) => `${m.id}:${m.id === activeModelId ? 1 : 0}:${m.exists ? 1 : 0}`).join('|');
     if (mRow.dataset.sig !== mSig) {
       mRow.dataset.sig = mSig;
       mRow.innerHTML = '';
       models.forEach((m) => {
         const b = document.createElement('button');
-        b.className = `model-pill${m.id === lai.selected ? ' selected' : ''}${m.exists ? '' : ' missing'}`;
+        b.className = `model-pill${m.id === activeModelId ? ' selected' : ''}${m.exists ? '' : ' missing'}`;
         b.textContent = m.name || m.id;
         b.title = m.exists ? `${m.engine || 'llama.cpp'} · puerto ${m.port}` : 'Archivo GGUF no encontrado';
         b.addEventListener('click', () => send('localAiSelect', { id: m.id }));

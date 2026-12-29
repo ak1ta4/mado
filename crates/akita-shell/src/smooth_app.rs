@@ -207,7 +207,6 @@ enum BgMsg {
         gemini: Option<ProviderQuota>,
         opencode: Option<ProviderQuota>,
         mouse_battery: Option<(u8, bool)>,
-        local_ai: Value,
         todos: Value,
         weather: Option<Value>,
     },
@@ -485,10 +484,15 @@ pub fn run(config: AkitaConfig, try_mode: bool) -> Result<(), String> {
     }
 
     spawn_live_worker(hwnd_raw, config.clone(), bg_tx.clone(), Arc::clone(&shutdown));
+    spawn_local_ai_worker(
+        hwnd_raw,
+        Arc::clone(&local_ai),
+        bg_tx.clone(),
+        Arc::clone(&shutdown),
+    );
     spawn_extras_worker(
         hwnd_raw,
         config,
-        Arc::clone(&local_ai),
         bg_tx.clone(),
         Arc::clone(&shutdown),
         Arc::clone(&quota_trigger),
@@ -829,14 +833,12 @@ impl SmoothShell {
                     gemini,
                     opencode,
                     mouse_battery,
-                    local_ai,
                     todos,
                     weather,
                 } => {
                     self.gemini = gemini;
                     self.opencode = opencode;
                     self.mouse_battery = mouse_battery;
-                    self.local_ai_json = local_ai;
                     self.todos_json = todos;
                     if let Some(w) = weather {
                         self.weather_json = w;
@@ -2464,10 +2466,46 @@ fn spawn_live_worker(
     });
 }
 
+fn spawn_local_ai_worker(
+    hwnd_raw: usize,
+    local_ai: Arc<Mutex<LocalAiManager>>,
+    tx: Sender<BgMsg>,
+    shutdown: Arc<AtomicBool>,
+) {
+    std::thread::spawn(move || {
+        let mut last_serialized = String::new();
+        while !shutdown.load(Ordering::Relaxed) {
+            let status = local_ai
+                .lock()
+                .map(|mut m| m.status_json())
+                .unwrap_or_else(|_| json!({}));
+            let is_active = matches!(
+                status.get("state").and_then(Value::as_str),
+                Some("loaded" | "loading")
+            );
+            let serialized = serde_json::to_string(&status).unwrap_or_default();
+            if serialized != last_serialized {
+                last_serialized = serialized;
+                if tx.send(BgMsg::LocalAi(status)).is_err() {
+                    break;
+                }
+                notify_hwnd(hwnd_raw, WM_APP_BG);
+            }
+
+            let sleep_ticks = if is_active { 15 } else { 20 };
+            for _ in 0..sleep_ticks {
+                if shutdown.load(Ordering::Relaxed) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+    });
+}
+
 fn spawn_extras_worker(
     hwnd_raw: usize,
     config: AkitaConfig,
-    local_ai: Arc<Mutex<LocalAiManager>>,
     tx: Sender<BgMsg>,
     shutdown: Arc<AtomicBool>,
     quota_trigger: Arc<AtomicBool>,
@@ -2499,17 +2537,12 @@ fn spawn_extras_worker(
             };
 
             let mouse_battery = read_razer_mouse_battery().map(|m| (m.level, m.charging));
-            let local_ai_val = local_ai
-                .lock()
-                .map(|mut m| m.status_json())
-                .unwrap_or_else(|_| json!({}));
             let todos = home_client::get_todos(&config.home_server);
 
             let _ = tx.send(BgMsg::Extras {
                 gemini: last_gemini.clone(),
                 opencode: last_opencode.clone(),
                 mouse_battery,
-                local_ai: local_ai_val,
                 todos,
                 weather: weather_update,
             });
