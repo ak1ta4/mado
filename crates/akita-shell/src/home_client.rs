@@ -291,3 +291,12 @@ pub fn todo_delete(base_url: &str, id: &str) -> Value {
         list.retain(|item| item.get("id").and_then(Value::as_str) != Some(id));
     })
 }
+
+pub fn todo_reorder(base_url: &str, order: &[String]) -> Value {
+    edit_todos(base_url, |list| {
+        list.sort_by_key(|item| {
+            let id = item.get("id").and_then(Value::as_str).unwrap_or("");
+            order.iter().position(|o| o == id).unwrap_or(usize::MAX)
+        });
+    })
+}

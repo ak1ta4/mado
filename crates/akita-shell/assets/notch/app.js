@@ -1265,6 +1265,7 @@ function openPowerPop() {
     <button class="pop-dev" data-power="restart-mado">${icon('restart')}<span>Reiniciar Mado</span></button>
     <button class="pop-dev" data-power="reload-mado">${icon('gear')}<span>Recargar config</span></button>
     <button class="pop-dev${autoOn ? ' on' : ''}" data-power="toggle-autostart">${icon('power')}<span>Iniciar con Windows</span>${autoOn ? icon('check') : ''}</button>
+    <button class="pop-dev" data-power="switch-islands">${icon('spark')}<span>Cambiar a tema Islands</span></button>
     <div class="pop-sep"></div>
     <div class="pop-title">Energía</div>
     <button class="pop-dev" data-power="lock">${icon('lock')}<span>Bloquear</span></button>

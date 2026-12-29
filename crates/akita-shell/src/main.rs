@@ -6,6 +6,7 @@ mod home_client;
 mod icon_extract;
 mod keyboard_battery;
 mod local_ai_manager;
+mod smooth_app;
 mod tray_capture;
 mod wallpaper_rotator;
 
@@ -46,6 +47,12 @@ fn main() -> ExitCode {
         return run_check_config();
     }
 
+    if args.iter().any(|a| a == "--restore") {
+        akita_win32::restore_all_taskbars();
+        println!("Windows taskbars restored.");
+        return ExitCode::SUCCESS;
+    }
+
     if args.iter().any(|a| a == "--smoke-test") {
         return run_smoke_test();
     }
@@ -60,7 +67,28 @@ fn main() -> ExitCode {
         }
     };
 
-    if let Err(err) = app::run(config) {
+    let cli_theme = args
+        .windows(2)
+        .find_map(|w| (w[0] == "--theme").then(|| w[1].to_ascii_lowercase()))
+        .or_else(|| {
+            args.iter()
+                .find_map(|a| a.strip_prefix("--theme=").map(str::to_ascii_lowercase))
+        });
+    let use_notch = args.iter().any(|a| a == "--classic")
+        || match cli_theme.as_deref() {
+            Some("notch" | "classic") => true,
+            Some("islands" | "smooth") => false,
+            _ => config.layout_theme.eq_ignore_ascii_case("notch"),
+        };
+    let try_mode = args.iter().any(|a| a == "--try");
+
+    let run_result = if use_notch {
+        app::run(config)
+    } else {
+        smooth_app::run(config, try_mode)
+    };
+
+    if let Err(err) = run_result {
         eprintln!("akita-shell runtime error: {err}");
         return ExitCode::FAILURE;
     }

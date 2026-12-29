@@ -142,6 +142,25 @@ impl Default for AudioConfig {
     }
 }
 
+/// Smooth-style floating islands UI configuration (`v2-smooth`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SmoothConfig {
+    /// Hide the native Windows taskbar (`Shell_TrayWnd`) using `SW_HIDE` (never auto-hide).
+    pub hide_taskbar: bool,
+    /// Also hide secondary monitor taskbars (`Shell_SecondaryTrayWnd`).
+    pub hide_secondary_taskbar: bool,
+}
+
+impl Default for SmoothConfig {
+    fn default() -> Self {
+        Self {
+            hide_taskbar: true,
+            hide_secondary_taskbar: true,
+        }
+    }
+}
+
 /// Root configuration for `akita-shell`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -153,11 +172,14 @@ pub struct AkitaConfig {
     pub app_bar_height: u32,
     pub home_server: String,
     pub theme: String,
+    #[serde(alias = "shell_theme")]
+    pub layout_theme: String,
     pub hotkeys: HotkeyConfig,
     pub wallpaper: WallpaperConfig,
     pub wm: WmConfig,
     pub audio: AudioConfig,
     pub local_ai: LocalAiConfig,
+    pub smooth: SmoothConfig,
 }
 
 impl Default for AkitaConfig {
@@ -170,11 +192,13 @@ impl Default for AkitaConfig {
             app_bar_height: 40,
             home_server: "http://127.0.0.1:47800".to_owned(),
             theme: "akita-oled".to_owned(),
+            layout_theme: "islands".to_owned(),
             hotkeys: HotkeyConfig::default(),
             wallpaper: WallpaperConfig::default(),
             wm: WmConfig::default(),
             audio: AudioConfig::default(),
             local_ai: LocalAiConfig::default(),
+            smooth: SmoothConfig::default(),
         }
     }
 }

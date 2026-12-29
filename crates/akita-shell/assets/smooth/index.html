@@ -1,0 +1,655 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Mado Smooth V2 — OLED Gruvbox</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- ==================== 3 FLOATING OLED ISLANDS ==================== -->
+<!-- LEFT ISLAND: Logo + Running Apps Dock -->
+<div id="island-left" class="island island-left shape-box">
+  <button id="btn-start" class="bar-icon-btn emblem-btn" data-logo="mado">
+    <!-- Version A: Original Mado Shoji Window Logo -->
+    <svg class="logo-svg logo-mado" viewBox="0 0 256 256" fill="none">
+      <rect x="14" y="14" width="228" height="228" rx="52" fill="#121110" stroke="#DD9958" stroke-width="10"/>
+      <rect x="44" y="42" width="168" height="12" rx="6" fill="#e5c898"/>
+      <rect x="52" y="60" width="152" height="142" rx="10" fill="#1d1b1a" stroke="#e5c898" stroke-width="6"/>
+      <rect x="60" y="68" width="62" height="126" rx="4" fill="#f0e1b8"/>
+      <line x1="91" y1="68" x2="91" y2="194" stroke="#141312" stroke-width="5"/>
+      <line x1="60" y1="110" x2="122" y2="110" stroke="#141312" stroke-width="5"/>
+      <line x1="60" y1="152" x2="122" y2="152" stroke="#141312" stroke-width="5"/>
+      <rect x="122" y="68" width="12" height="126" fill="#0d0c0c"/>
+      <rect x="134" y="68" width="62" height="126" rx="4" fill="#d8c092"/>
+      <line x1="165" y1="68" x2="165" y2="194" stroke="#141312" stroke-width="5"/>
+      <line x1="134" y1="110" x2="196" y2="110" stroke="#141312" stroke-width="5"/>
+      <line x1="134" y1="152" x2="196" y2="152" stroke="#141312" stroke-width="5"/>
+      <rect x="44" y="204" width="168" height="10" rx="5" fill="#e5c898"/>
+    </svg>
+    <!-- Version B: Sleek Akita "A" Geometric Emblem -->
+    <svg class="logo-svg logo-akita" viewBox="0 0 24 24" fill="none">
+      <path d="M12 2.4L3.6 20.6H7.2L9.2 16H14.8L16.8 20.6H20.4L12 2.4ZM10.4 13.1L12 9.1L13.6 13.1H10.4Z" fill="url(#akitaOrange)"/>
+      <path d="M7.8 2.8L9.6 6.4L7.2 7.2L7.8 2.8ZM16.2 2.8L16.8 7.2L14.4 6.4L16.2 2.8Z" fill="#f3f1ea"/>
+      <defs>
+        <linearGradient id="akitaOrange" x1="4" y1="3" x2="20" y2="21" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#f0b472"/>
+          <stop offset="100%" stop-color="#DD9958"/>
+        </linearGradient>
+      </defs>
+    </svg>
+  </button>
+  <span class="bar-sep"></span>
+  <div id="apps-dock" class="apps-dock"></div>
+</div>
+
+<!-- CENTER ISLAND: Ambient Cover Glow + Now Playing + Live Weather + Clock + 2px Media Progress Bar -->
+<button id="island-center" class="island island-center shape-box" data-hub="resumen">
+  <div class="island-center-inner">
+    <div id="bar-media-wrap" class="bar-media-wrap hidden">
+      <img id="bar-art" class="bar-art" alt="">
+      <span id="bar-eq" class="bar-eq"><i></i><i></i><i></i></span>
+      <span id="bar-media-text" class="bar-media-text"></span>
+      <span class="center-dot">·</span>
+    </div>
+    <div id="bar-weather-wrap" class="bar-weather-wrap hidden">
+      <span id="bar-weather-ic" class="bar-weather-ic"></span>
+      <span id="bar-weather-temp" class="bar-weather-temp">--°</span>
+      <span class="center-dot">·</span>
+    </div>
+    <span id="bar-date" class="bar-date">---</span>
+    <span id="bar-clock" class="bar-clock">00:00</span>
+  </div>
+  <div id="bar-media-prog" class="bar-media-prog hidden"><div id="bar-media-prog-fill" class="bar-media-prog-fill"></div></div>
+</button>
+
+<!-- RIGHT ISLAND: Clean AI Quotas · Audio · Mouse · Tray · ES · Power -->
+<div id="island-right" class="island island-right shape-box">
+  <!-- AI Quotas (spacious, zero clutter) -->
+  <button id="btn-ai" class="bar-seg ai-seg" data-hub="ai">
+    <span class="seg-group">
+      <svg class="ic-xs" style="color:var(--aqua)" viewBox="0 0 24 24"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z" fill="currentColor" stroke="none"/></svg>
+      <span class="q-pair"><span class="q-tag">5h</span><span class="seg-val" id="bar-agy-5h">--%</span></span>
+      <span class="q-pair"><span class="q-tag">7d</span><span class="seg-val" id="bar-agy-7d">--%</span></span>
+    </span>
+    <span class="q-sep"></span>
+    <span class="seg-group">
+      <svg class="ic-xs" style="color:var(--purple)" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 10l2.5 2L9 14M13 14h2.5"/></svg>
+      <span class="q-pair"><span class="q-tag">5h</span><span class="seg-val" id="bar-oc-5h">--%</span></span>
+      <span class="q-pair"><span class="q-tag">7d</span><span class="seg-val" id="bar-oc-7d">--%</span></span>
+      <span class="q-pair"><span class="q-tag">30d</span><span class="seg-val" id="bar-oc-30d">--%</span></span>
+    </span>
+    <span id="bar-lai-dot" class="lai-live-dot hidden"></span>
+  </button>
+
+  <span class="bar-sep"></span>
+
+  <!-- Audio -->
+  <button id="btn-audio" class="bar-seg" data-hub="audio">
+    <svg id="bar-vol-ic" class="ic-xs" style="color:var(--gold)" viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg>
+    <span class="seg-val" id="bar-vol-val">100%</span>
+  </button>
+
+  <!-- Mouse Battery -->
+  <div id="bar-mouse" class="bar-seg mouse-seg hidden">
+    <svg class="ic-xs" style="color:var(--green)" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="5"/><path d="M12 7v3"/></svg>
+    <span class="seg-val" id="bar-mouse-val">--%</span>
+  </div>
+
+  <span class="bar-sep"></span>
+
+  <!-- Tray Overflow & Pinned -->
+  <div class="tray-strip">
+    <button id="btn-tray" class="bar-icon-btn sm" data-pop="tray">
+      <svg class="ic-xs" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg>
+    </button>
+    <div id="tray-pinned" class="tray-pinned"></div>
+  </div>
+
+  <span id="bar-lang" class="bar-lang">ES</span>
+
+  <!-- Power -->
+  <button id="btn-power" class="bar-icon-btn power-btn" data-pop="power">
+    <svg class="ic" viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M6.8 6.8a7.5 7.5 0 1 0 10.4 0"/></svg>
+  </button>
+</div>
+
+<!-- ==================== UNIFIED CENTERED MULTI-TAB OLED HUB ==================== -->
+<section id="hub-drawer" class="hub-drawer shape-box hidden" data-tab="resumen">
+  <div id="hub-inner" class="hub-inner">
+  <!-- Unified Centered Hub Navigation Bar (no X button!) -->
+  <div class="hub-nav">
+    <div id="hub-tabs" class="hub-tabs">
+      <div id="hub-tab-pill" class="hub-tab-pill"></div>
+      <button class="hub-tab active" data-hub-tab="resumen">
+        <svg class="ic-xs" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+        <span>Resumen</span>
+      </button>
+      <button class="hub-tab" data-hub-tab="ai">
+        <svg class="ic-xs" viewBox="0 0 24 24"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z" fill="currentColor" stroke="none"/></svg>
+        <span>IA</span>
+      </button>
+      <button class="hub-tab" data-hub-tab="localai">
+        <svg class="ic-xs" viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="11" rx="4"/><path d="M12 3v4M9 12h.01M15 12h.01"/></svg>
+        <span>IA Local</span>
+      </button>
+      <button class="hub-tab" data-hub-tab="system">
+        <svg class="ic-xs" viewBox="0 0 24 24"><path d="M5 19V11M12 19V5M19 19v-7"/></svg>
+        <span>Sistema</span>
+      </button>
+      <button class="hub-tab" data-hub-tab="audio">
+        <svg class="ic-xs" viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg>
+        <span>Audio</span>
+      </button>
+      <button class="hub-tab" data-hub-tab="network">
+        <svg class="ic-xs" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+        <span>Red</span>
+      </button>
+      <button class="hub-tab" data-hub-tab="mado">
+        <svg class="ic-xs" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span>Mado</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- ========== TAB 1: RESUMEN (3-Column OLED Drawer — Image #5 style) ========== -->
+  <div id="tab-resumen" class="hub-view active">
+    <div class="resumen-grid">
+      <!-- Col 1: Clock + Now Playing + Quick Info -->
+      <div class="oled-card resumen-left">
+        <div class="clock-hero">
+          <div id="h-clock" class="h-clock">00:00</div>
+          <div id="h-date" class="h-date">---</div>
+        </div>
+
+        <div id="h-weather-card" class="weather-strip hidden">
+          <div class="w-left">
+            <span id="h-w-ic" class="w-ic"></span>
+            <span id="h-w-temp" class="w-temp">--°</span>
+          </div>
+          <div class="w-right">
+            <div id="h-w-desc" class="w-desc">---</div>
+            <div id="h-w-meta" class="w-meta">---</div>
+          </div>
+        </div>
+
+        <div class="media-card">
+          <div class="media-top">
+            <div class="media-art-box">
+              <img id="h-art" class="h-art hidden" alt="">
+              <div id="h-art-ph" class="h-art-ph">
+                <svg class="ic" viewBox="0 0 24 24"><path d="M9 18V6l12-2v12"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+              </div>
+            </div>
+            <div class="media-meta">
+              <div id="h-title" class="media-title">Sin reproducción</div>
+              <div id="h-artist" class="media-artist">Reproduce música o vídeo</div>
+            </div>
+          </div>
+          <div class="media-controls">
+            <button id="m-prev" class="m-btn"><svg class="ic-xs" viewBox="0 0 24 24"><path d="M19 20L9 12l10-8v16zM5 4v16" fill="currentColor" stroke="none"/></svg></button>
+            <button id="m-play" class="m-btn primary"><svg id="m-play-ic" class="ic-xs" viewBox="0 0 24 24"><path d="M7 4l13 8-13 8V4z" fill="currentColor" stroke="none"/></svg></button>
+            <button id="m-next" class="m-btn"><svg class="ic-xs" viewBox="0 0 24 24"><path d="M5 4l10 8-10 8V4zM19 4v16" fill="currentColor" stroke="none"/></svg></button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Col 2: Interactive Selectable Calendar -->
+      <div class="oled-card resumen-cal">
+        <div class="cal-head">
+          <span id="cal-month" class="cal-month">Diciembre 2026</span>
+          <div class="cal-nav">
+            <button id="cal-prev" class="cal-nav-btn">‹</button>
+            <button id="cal-today" class="cal-nav-btn sm">•</button>
+            <button id="cal-next" class="cal-nav-btn">›</button>
+          </div>
+        </div>
+        <div class="cal-dow">
+          <span>Lu</span><span>Ma</span><span>Mi</span><span>Ju</span><span>Vi</span><span>Sá</span><span>Do</span>
+        </div>
+        <div id="cal-grid" class="cal-grid"></div>
+      </div>
+
+      <!-- Col 3: Recordatorios con fecha, hora, edición, reordenado y modo ampliado -->
+      <div id="resumen-todos-card" class="oled-card resumen-todos">
+        <div class="sec-head">
+          <span id="todo-day-title" class="sec-title">Recordatorios</span>
+          <div class="todo-head-right">
+            <button id="todo-filter-all" class="sec-filter hidden">Ver todos</button>
+            <span id="todo-count" class="sec-badge">0</span>
+            <button id="todo-expand-btn" class="todo-expand-btn" type="button">⤢</button>
+          </div>
+        </div>
+        <div id="todo-list" class="todo-list"></div>
+        <form id="todo-form" class="todo-form-col">
+          <div class="todo-input-row">
+            <textarea id="todo-input" rows="1" placeholder="Nuevo recordatorio..." autocomplete="off"></textarea>
+            <button type="submit" class="todo-add-btn">+</button>
+          </div>
+          <div class="todo-due-row">
+            <input id="todo-date" type="date" class="todo-date-inp">
+            <input id="todo-time" type="time" class="todo-time-inp">
+            <button type="button" id="todo-clear-due" class="todo-clear-btn hidden">×</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========== TAB 2: IA QUOTAS (Circular Donut Rings — Image #2 style) ========== -->
+  <div id="tab-ai" class="hub-view">
+    <div class="view-top-row">
+      <div class="view-kicker">
+        <span class="kicker-dot" style="background:var(--gold)"></span>
+        <span>CONSUMO IA · % CONSUMIDO · REINICIOS</span>
+      </div>
+      <button id="ai-refresh" class="pill-action">
+        <svg class="ic-xs" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/></svg>
+        <span>Refrescar</span>
+      </button>
+    </div>
+
+    <div id="ai-donuts-grid" class="ai-donuts-grid"></div>
+
+    <div class="ai-footer-bar">
+      <div class="ai-footer-info">
+        <span id="ai-foot-dot" class="status-dot inline"></span>
+        <span id="ai-foot-text">IA Local en espera</span>
+      </div>
+      <button id="ai-goto-local" class="pill-action gold">Abrir telemetría IA Local →</button>
+    </div>
+  </div>
+
+  <!-- ========== TAB 3: IA LOCAL TELEMETRY (Image #3 exact layout!) ========== -->
+  <div id="tab-localai" class="hub-view">
+    <!-- Hero Loaded / Standby Card -->
+    <div class="oled-card lai-hero">
+      <div class="lai-hero-left">
+        <div id="lai-badge" class="lai-bot-badge">
+          <svg class="ic-lg" viewBox="0 0 24 24">
+            <rect x="4" y="7" width="16" height="11" rx="4"/>
+            <path d="M12 3v4"/>
+            <circle cx="9.2" cy="12.5" r="1.2" fill="currentColor" stroke="none"/>
+            <circle cx="14.8" cy="12.5" r="1.2" fill="currentColor" stroke="none"/>
+          </svg>
+        </div>
+        <div>
+          <div id="lai-state-title" class="lai-state-title">En espera</div>
+          <div id="lai-state-sub" class="lai-state-sub">Sin modelo cargado</div>
+        </div>
+      </div>
+      <label class="oled-switch" title="Cargar / Descargar modelo local">
+        <input id="lai-master-toggle" type="checkbox">
+        <span class="oled-slider"></span>
+      </label>
+    </div>
+
+    <!-- Model Selector Pills -->
+    <div id="lai-models-row" class="lai-models-row"></div>
+
+    <!-- Side-by-Side PREFILL & GENERATION Cards with Sparklines -->
+    <div class="lai-metrics-grid">
+      <div class="oled-card lai-metric-card">
+        <div class="metric-kicker">PREFILL</div>
+        <div class="metric-big">
+          <span id="lai-prefill-val" class="metric-num">--</span>
+          <span class="metric-unit">tok/s</span>
+        </div>
+        <svg id="lai-prefill-svg" class="spark-svg" viewBox="0 0 220 44" preserveAspectRatio="none"></svg>
+        <div id="lai-prefill-foot" class="metric-foot">0 tok · 0 reused</div>
+      </div>
+
+      <div class="oled-card lai-metric-card">
+        <div class="metric-kicker">GENERATION</div>
+        <div class="metric-big">
+          <span id="lai-gen-val" class="metric-num">--</span>
+          <span class="metric-unit">tok/s</span>
+        </div>
+        <svg id="lai-gen-svg" class="spark-svg" viewBox="0 0 220 44" preserveAspectRatio="none"></svg>
+        <div id="lai-gen-foot" class="metric-foot">último turno · 0 tok</div>
+      </div>
+    </div>
+
+    <!-- API Endpoint + Copy + Load/Unload -->
+    <div class="lai-api-row">
+      <div class="oled-card lai-api-pill">
+        <span class="api-lbl">API</span>
+        <code id="lai-api-url" class="api-url">127.0.0.1:8085/v1</code>
+        <button id="lai-copy-btn" class="icon-ghost sm" title="Copiar URL de la API">
+          <svg class="ic-xs" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+        </button>
+      </div>
+      <button id="lai-action-btn" class="lai-unload-btn">Cargar</button>
+    </div>
+  </div>
+
+  <!-- ========== TAB 4: SISTEMA (CPU & GPU Rings + Disks + Dual Graph + Procs — Image #4) ========== -->
+  <div id="tab-system" class="hub-view">
+    <div class="view-top-row">
+      <div class="view-kicker">
+        <span class="kicker-dot" style="background:var(--gold)"></span>
+        <span>SISTEMA</span>
+      </div>
+      <div class="sys-top-right">
+        <span id="sys-uptime" class="sys-uptime">activo --</span>
+        <button id="btn-taskmgr" class="pill-action sm">Taskmgr</button>
+        <button id="btn-resmon" class="pill-action sm">Resmon</button>
+      </div>
+    </div>
+
+    <!-- Side-by-Side CPU & GPU Cards -->
+    <div class="sys-rings-grid">
+      <!-- CPU Card -->
+      <div class="oled-card sys-unit-card">
+        <div class="unit-head">
+          <span class="kicker-dot" style="background:var(--gold)"></span>
+          <span class="unit-label">CPU</span>
+          <span id="sys-cpu-name" class="unit-model">Procesador</span>
+        </div>
+        <div class="unit-body">
+          <div class="ring-wrap">
+            <svg class="ring-svg" viewBox="0 0 88 88">
+              <circle class="ring-bg" cx="44" cy="44" r="35"/>
+              <circle id="sys-cpu-ring" class="ring-fg" style="stroke:var(--gold)" cx="44" cy="44" r="35"/>
+            </svg>
+            <div id="sys-cpu-pct" class="ring-val">0%</div>
+          </div>
+          <div class="unit-stats">
+            <div class="unit-sub-kicker">HILOS</div>
+            <div id="sys-cpu-threads" class="unit-big-stat">--</div>
+            <div id="sys-cpu-load" class="unit-small-stat">carga estable</div>
+          </div>
+        </div>
+        <div class="unit-bar-block">
+          <div class="unit-bar-row">
+            <span>RAM</span>
+            <span id="sys-ram-txt" class="mono-dim">0 / 32 GB</span>
+          </div>
+          <div class="oled-bar"><div id="sys-ram-fill" class="oled-bar-fill" style="background:var(--gold)"></div></div>
+        </div>
+      </div>
+
+      <!-- GPU Card -->
+      <div class="oled-card sys-unit-card">
+        <div class="unit-head">
+          <span class="kicker-dot" style="background:var(--green)"></span>
+          <span class="unit-label">GPU</span>
+          <span id="sys-gpu-name" class="unit-model">NVIDIA GPU</span>
+        </div>
+        <div class="unit-body">
+          <div class="ring-wrap">
+            <svg class="ring-svg" viewBox="0 0 88 88">
+              <circle class="ring-bg" cx="44" cy="44" r="35"/>
+              <circle id="sys-gpu-ring" class="ring-fg" style="stroke:var(--green)" cx="44" cy="44" r="35"/>
+            </svg>
+            <div id="sys-gpu-pct" class="ring-val">--%</div>
+          </div>
+          <div class="unit-stats">
+            <div class="unit-sub-kicker">TEMP</div>
+            <div id="sys-gpu-temp" class="unit-big-stat">--°C</div>
+            <div id="sys-gpu-sub" class="unit-small-stat">VRAM activa</div>
+          </div>
+        </div>
+        <div class="unit-bar-block">
+          <div class="unit-bar-row">
+            <span>VRAM</span>
+            <span id="sys-vram-txt" class="mono-dim">-- / -- GB</span>
+          </div>
+          <div class="oled-bar"><div id="sys-vram-fill" class="oled-bar-fill" style="background:var(--green)"></div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Disks Bar Card -->
+    <div id="sys-disks-card" class="oled-card sys-disks-card"></div>
+  </div>
+
+  <!-- ========== TAB 5: AUDIO MIXER (Image #6 exact layout!) ========== -->
+  <div id="tab-audio" class="hub-view">
+    <div class="view-top-row">
+      <div class="view-kicker">
+        <span class="kicker-dot" style="background:var(--gold)"></span>
+        <span>AUDIO</span>
+      </div>
+      <button id="aud-switch-btn" class="pill-action">Cambiar salida</button>
+    </div>
+
+    <!-- Master Output Card -->
+    <div class="oled-card aud-master-card">
+      <div class="aud-row-main">
+        <button id="aud-mute-btn" class="aud-circle-ic active" title="Silenciar / Activar sonido">
+          <svg id="aud-mute-svg" class="ic" viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg>
+        </button>
+        <div class="aud-slider-col">
+          <div class="aud-slider-head">
+            <span id="aud-dev-name" class="aud-name">Altavoces</span>
+            <span id="aud-master-pct" class="aud-pct">100%</span>
+          </div>
+          <div id="aud-master-slider" class="oled-range" data-value="100">
+            <div class="oled-range-track">
+              <div class="oled-range-fill"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div id="aud-devices-pills" class="aud-devices-pills"></div>
+    </div>
+
+    <!-- Per-App Mixer Card -->
+    <div class="oled-card aud-mixer-card">
+      <div class="mixer-kicker">Mezclador</div>
+      <div id="aud-sessions" class="aud-sessions"></div>
+    </div>
+
+    <!-- Mini Now Playing Bar at bottom (Image #6!) -->
+    <div class="oled-card aud-media-mini">
+      <div class="aud-mini-left">
+        <div class="aud-mini-art-box">
+          <img id="aud-art" class="aud-mini-art hidden" alt="">
+          <svg id="aud-art-ph" class="ic-xs" viewBox="0 0 24 24"><path d="M9 18V6l12-2v12"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+        </div>
+        <div class="aud-mini-meta">
+          <div id="aud-media-title" class="aud-mini-title">Sin reproducción</div>
+          <div id="aud-media-artist" class="aud-mini-artist">Multimedia inactiva</div>
+        </div>
+      </div>
+      <div class="aud-mini-ctrls">
+        <button id="am-prev" class="icon-ghost sm"><svg class="ic-xs" viewBox="0 0 24 24"><path d="M19 20L9 12l10-8v16zM5 4v16" fill="currentColor" stroke="none"/></svg></button>
+        <button id="am-play" class="aud-play-circle"><svg id="am-play-ic" class="ic-xs" viewBox="0 0 24 24"><path d="M7 4l13 8-13 8V4z" fill="currentColor" stroke="none"/></svg></button>
+        <button id="am-next" class="icon-ghost sm"><svg class="ic-xs" viewBox="0 0 24 24"><path d="M5 4l10 8-10 8V4zM19 4v16" fill="currentColor" stroke="none"/></svg></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========== TAB 6: RED & CONECTIVIDAD (Pure Network!) ========== -->
+  <div id="tab-network" class="hub-view">
+    <div class="view-top-row">
+      <div class="view-kicker">
+        <span class="kicker-dot" style="background:var(--aqua)"></span>
+        <span>RED Y CONECTIVIDAD</span>
+      </div>
+    </div>
+
+    <div class="oled-card net-hero-card">
+      <div class="aud-circle-ic aqua">
+        <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+      </div>
+      <div class="net-hero-meta">
+        <div id="net-iface" class="net-title">Ethernet</div>
+        <div id="net-sub" class="net-sub">Conectado</div>
+      </div>
+      <div class="net-rates">
+        <span class="rate-rx" id="net-rx-val">↓ 0 KB/s</span>
+        <span class="rate-tx" id="net-tx-val">↑ 0 KB/s</span>
+      </div>
+    </div>
+
+    <div class="net-section-kicker">ACCESOS RÁPIDOS DE WINDOWS</div>
+    <div class="net-actions-grid">
+      <button class="oled-card net-action-card" data-uri="ms-settings:network-wifi">
+        <span class="net-act-ic"><svg class="ic-xs" viewBox="0 0 24 24"><path d="M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19" r="1" fill="currentColor"/></svg></span>
+        <span>Wi-Fi</span>
+      </button>
+      <button class="oled-card net-action-card" data-uri="ms-settings:bluetooth">
+        <span class="net-act-ic"><svg class="ic-xs" viewBox="0 0 24 24"><path d="m7 7 10 10-5 4V3l5 4L7 17"/></svg></span>
+        <span>Bluetooth</span>
+      </button>
+      <button class="oled-card net-action-card" data-uri="ms-settings:network-status">
+        <span class="net-act-ic"><svg class="ic-xs" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg></span>
+        <span>Red e Internet</span>
+      </button>
+      <button class="oled-card net-action-card" data-uri="ms-settings:network-vpn">
+        <span class="net-act-ic"><svg class="ic-xs" viewBox="0 0 24 24"><path d="M12 3l7 4v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V7l7-4z"/></svg></span>
+        <span>VPN / Tailscale</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- ========== TAB 7: ENTORNO MADO (Dedicated Mado Settings!) ========== -->
+  <div id="tab-mado" class="hub-view">
+    <div class="view-top-row">
+      <div class="view-kicker">
+        <span class="kicker-dot" style="background:var(--gold)"></span>
+        <span>ENTORNO MADO</span>
+      </div>
+    </div>
+
+    <div class="oled-card toggles-card" style="margin-bottom:10px">
+      <div class="toggle-row">
+        <div>
+          <div class="t-name">Modo Juego (Ctrl+Alt+G)</div>
+          <div class="t-sub">Oculta Mado y restaura la barra nativa de Windows para jugar</div>
+        </div>
+        <label class="oled-switch">
+          <input id="net-gaming-toggle" type="checkbox">
+          <span class="oled-slider"></span>
+        </label>
+      </div>
+      <div class="toggle-row">
+        <div>
+          <div class="t-name">Inicio automático con Windows</div>
+          <div class="t-sub">Arrancar Mado al iniciar sesión</div>
+        </div>
+        <label class="oled-switch">
+          <input id="net-autostart-toggle" type="checkbox">
+          <span class="oled-slider"></span>
+        </label>
+      </div>
+      <div class="toggle-row">
+        <div>
+          <div class="t-name">Tema de Mado</div>
+          <div class="t-sub">Alternar entre las 3 islas flotantes (Islands) y la barra clásica (Notch)</div>
+        </div>
+        <div class="logo-switch-group">
+          <button id="theme-opt-islands" class="pill-action sm active" type="button">Islands</button>
+          <button id="theme-opt-notch" class="pill-action sm" type="button">Notch</button>
+        </div>
+      </div>
+      <div class="toggle-row">
+        <div>
+          <div class="t-name">Logo de la barra</div>
+          <div class="t-sub">Alternar entre el icono clásico de Mado y la A de Akita</div>
+        </div>
+        <div class="logo-switch-group">
+          <button id="logo-opt-mado" class="pill-action sm">Mado</button>
+          <button id="logo-opt-akita" class="pill-action sm">Akita A</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="net-actions-grid">
+      <button id="mado-wallpaper-btn" class="oled-card net-action-card">
+        <span class="net-act-ic" style="color:var(--gold)"><svg class="ic-xs" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 16-5-5L5 20"/></svg></span>
+        <span>Siguiente fondo de pantalla</span>
+      </button>
+      <button id="mado-search-btn" class="oled-card net-action-card">
+        <span class="net-act-ic" style="color:var(--aqua)"><svg class="ic-xs" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg></span>
+        <span>Buscador profundo (Ctrl+Q)</span>
+      </button>
+    </div>
+  </div>
+  </div>
+</section>
+
+<!-- ==================== DEEP SEARCH SPOTLIGHT (Everything-style) ==================== -->
+<section id="search-modal" class="search-modal shape-box hidden">
+  <div class="search-input-row">
+    <svg class="ic search-mag" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.2 4.2"/></svg>
+    <input id="search-input" type="text" placeholder="Buscar apps, juegos, archivos profundos o calcular (ej. 256*14)..." autocomplete="off" spellcheck="false">
+    <kbd class="search-esc">ESC</kbd>
+  </div>
+  <div id="search-results" class="search-results"></div>
+  <div class="search-footer">
+    <span id="search-stats">Indexando sistema...</span>
+    <span class="search-keys"><b>↵</b> Abrir &nbsp;·&nbsp; <b>Ctrl+↵</b> Carpeta</span>
+  </div>
+</section>
+
+<!-- ==================== ANCHORED COMPACT POPOVERS ==================== -->
+<!-- Tray Overflow Drawer -->
+<section id="pop-tray" class="compact-pop shape-box hidden">
+  <div class="sec-head">
+    <span class="sec-title">Bandeja del sistema</span>
+    <span class="sec-hint">Fija iconos en la barra</span>
+  </div>
+  <div id="tray-drawer-list" class="tray-drawer-list"></div>
+</section>
+
+<!-- Refined OLED × Gruvbox Power Menu -->
+<section id="pop-power" class="compact-pop power-pop shape-box hidden">
+  <div class="power-header">
+    <div id="p-avatar" class="power-avatar">A</div>
+    <div class="power-user-meta">
+      <div id="p-user" class="power-user">akita</div>
+      <div id="p-uptime" class="power-sub">Windows 11 · Mado</div>
+    </div>
+    <span class="power-pill-tag">OLED</span>
+  </div>
+
+  <div class="power-list">
+    <button class="power-row" data-pwr="lock">
+      <span class="pwr-badge gold"><svg class="ic-xs" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span>
+      <span class="pwr-text"><span class="pwr-title">Bloquear</span><span class="pwr-desc">Bloquear sesión actual</span></span>
+      <kbd class="pwr-kbd">Win+L</kbd>
+    </button>
+    <button class="power-row" data-pwr="sleep">
+      <span class="pwr-badge aqua"><svg class="ic-xs" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></span>
+      <span class="pwr-text"><span class="pwr-title">Suspender</span><span class="pwr-desc">Modo bajo consumo</span></span>
+    </button>
+    <button class="power-row" data-pwr="restart">
+      <span class="pwr-badge orange"><svg class="ic-xs" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/></svg></span>
+      <span class="pwr-text"><span class="pwr-title">Reiniciar</span><span class="pwr-desc">Reiniciar Windows 11</span></span>
+    </button>
+    <button class="power-row danger" data-pwr="shutdown">
+      <span class="pwr-badge red"><svg class="ic-xs" viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M6.8 6.8a7.5 7.5 0 1 0 10.4 0"/></svg></span>
+      <span class="pwr-text"><span class="pwr-title">Apagar</span><span class="pwr-desc">Apagar el equipo</span></span>
+    </button>
+  </div>
+
+  <div class="power-footer-grid">
+    <button class="pwr-foot-btn" data-pwr="signout">Cerrar sesión</button>
+    <button class="pwr-foot-btn" id="pwr-settings">Ajustes</button>
+    <button class="pwr-foot-btn danger" data-pwr="exit">Salir</button>
+  </div>
+</section>
+
+<!-- Right-click App Context Menu -->
+<div id="app-ctx" class="app-ctx shape-box hidden">
+  <div id="ctx-title" class="ctx-head">App</div>
+  <button class="ctx-item" data-act="focus">Enfocar / Minimizar</button>
+  <button class="ctx-item" data-act="new">Nueva ventana</button>
+  <button class="ctx-item" data-act="folder">Abrir ubicación</button>
+  <div class="ctx-sep"></div>
+  <button class="ctx-item" data-act="close">Cerrar ventana</button>
+  <button class="ctx-item danger" data-act="kill">Forzar detención</button>
+</div>
+
+<!-- OLED Toast -->
+<div id="toast" class="toast shape-box hidden">
+  <div id="toast-title" class="toast-title"></div>
+  <div id="toast-sub" class="toast-sub"></div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>

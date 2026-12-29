@@ -5,11 +5,12 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use akita_core::state::MediaState;
+use windows::Graphics::Imaging::{BitmapAlphaMode, BitmapDecoder, BitmapPixelFormat, BitmapTransform, ColorManagementMode, ExifOrientationMode};
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSession, GlobalSystemMediaTransportControlsSessionManager,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus,
 };
-use windows::Storage::Streams::DataReader;
+use windows::Storage::Streams::{DataReader, DataWriter, InMemoryRandomAccessStream};
 use windows::Win32::Foundation::{BOOL, CloseHandle, HWND, LPARAM, RPC_E_CHANGED_MODE};
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::Threading::{
@@ -278,6 +279,101 @@ impl GsmtcClient {
 
     /// Reads the raw thumbnail image bytes `(content_type, bytes)` from the active GSMTC session,
     /// if the media player provides one.
+    /// Reads the active GSMTC media thumbnail directly decoded as premultiplied BGRA `(w, h, bytes)`
+    /// scaled to at most 128x128 for direct GPU upload into Direct2D.
+    ///
+    /// Strictly matches `expected_title` / `expected_artist` (prioritizing actively `Playing` sessions)
+    /// so a stale paused browser video thumbnail is never returned for a currently playing song.
+    pub fn query_thumbnail_bgra_for(
+        &self,
+        expected_title: &str,
+        expected_artist: &str,
+    ) -> Option<(u32, u32, Vec<u8>)> {
+        let ignore_apps = self.ignore_apps.clone();
+        let title_owned = expected_title.trim().to_ascii_lowercase();
+        let artist_owned = expected_artist.trim().to_ascii_lowercase();
+        run_on_mta(move || {
+            Ok(query_thumbnail_bgra_matching(
+                &ignore_apps,
+                &title_owned,
+                &artist_owned,
+            ))
+        })
+        .ok()
+        .flatten()
+    }
+
+    pub fn query_thumbnail_bgra(&self) -> Option<(u32, u32, Vec<u8>)> {
+        self.query_thumbnail_bgra_for("", "")
+    }
+
+    /// Queries GSMTC thumbnail raw `(mime, bytes)` strictly matching `expected_title`/`expected_artist`.
+    pub fn query_thumbnail_for(
+        &self,
+        expected_title: &str,
+        expected_artist: &str,
+    ) -> Option<(String, Vec<u8>)> {
+        let ignore_apps = self.ignore_apps.clone();
+        let title_owned = expected_title.trim().to_ascii_lowercase();
+        let artist_owned = expected_artist.trim().to_ascii_lowercase();
+        run_on_mta(move || {
+            Ok(query_thumbnail_matching(
+                &ignore_apps,
+                &title_owned,
+                &artist_owned,
+            ))
+        })
+        .ok()
+        .flatten()
+    }
+
+    pub fn query_timeline_for(
+        &self,
+        expected_title: &str,
+        expected_artist: &str,
+    ) -> Option<(f64, f64)> {
+        let ignore_apps = self.ignore_apps.clone();
+        let title_owned = expected_title.trim().to_ascii_lowercase();
+        let artist_owned = expected_artist.trim().to_ascii_lowercase();
+        run_on_mta(move || {
+            let sessions = collect_sessions(&ignore_apps).ok().unwrap_or_default();
+            let is_playing = |s: &GlobalSystemMediaTransportControlsSession| {
+                s.GetPlaybackInfo()
+                    .and_then(|info| info.PlaybackStatus())
+                    .is_ok_and(|st| st == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
+            };
+            let Some(session) = sessions
+                .iter()
+                .find(|s| is_playing(s) && session_matches_track(s, &title_owned, &artist_owned))
+                .or_else(|| {
+                    sessions
+                        .iter()
+                        .find(|s| session_matches_track(s, &title_owned, &artist_owned))
+                })
+            else {
+                return Ok(None);
+            };
+            let Ok(tl) = session.GetTimelineProperties() else {
+                return Ok(None);
+            };
+            let Ok(end) = tl.EndTime() else {
+                return Ok(None);
+            };
+            let Ok(pos) = tl.Position() else {
+                return Ok(None);
+            };
+            let dur_s = (end.Duration as f64) / 10_000_000.0;
+            let pos_s = (pos.Duration as f64) / 10_000_000.0;
+            if dur_s > 1.0 {
+                Ok(Some((pos_s.clamp(0.0, dur_s), dur_s)))
+            } else {
+                Ok(None)
+            }
+        })
+        .ok()
+        .flatten()
+    }
+
     pub fn query_thumbnail(&self) -> Option<(String, Vec<u8>)> {
         let ignore_apps = self.ignore_apps.clone();
         run_on_mta(move || Ok(query_thumbnail_inner(&ignore_apps))).ok().flatten()
@@ -396,6 +492,146 @@ fn query_gsmtc_states(ignore_apps: &[String]) -> Result<Vec<MediaState>, Win32Er
         }
     }
     Ok(out)
+}
+
+fn session_matches_track(
+    session: &GlobalSystemMediaTransportControlsSession,
+    expected_title: &str,
+    expected_artist: &str,
+) -> bool {
+    if expected_title.is_empty() && expected_artist.is_empty() {
+        return true;
+    }
+    let Ok(op) = session.TryGetMediaPropertiesAsync() else {
+        return false;
+    };
+    let Ok(props) = op.get() else {
+        return false;
+    };
+    let s_title = props
+        .Title()
+        .map_or_default(|s| s.to_string_lossy())
+        .trim()
+        .to_ascii_lowercase();
+    let s_artist = props
+        .Artist()
+        .map_or_default(|s| s.to_string_lossy())
+        .trim()
+        .to_ascii_lowercase();
+    if !expected_title.is_empty()
+        && !s_title.is_empty()
+        && (s_title == expected_title
+            || s_title.contains(expected_title)
+            || expected_title.contains(&s_title))
+    {
+        return true;
+    }
+    if !expected_artist.is_empty()
+        && !s_artist.is_empty()
+        && expected_title.is_empty()
+        && (s_artist.contains(expected_artist) || expected_artist.contains(&s_artist))
+    {
+        return true;
+    }
+    false
+}
+
+fn query_thumbnail_bgra_matching(
+    ignore_apps: &[String],
+    expected_title: &str,
+    expected_artist: &str,
+) -> Option<(u32, u32, Vec<u8>)> {
+    let sessions = collect_sessions(ignore_apps).ok()?;
+    let is_playing = |s: &GlobalSystemMediaTransportControlsSession| {
+        s.GetPlaybackInfo()
+            .and_then(|info| info.PlaybackStatus())
+            .is_ok_and(|st| st == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
+    };
+    // 1. Strictly prefer an actively Playing session matching the current track.
+    // 2. Otherwise allow a paused session ONLY if its title/artist matches the current track.
+    let session = sessions
+        .iter()
+        .find(|s| is_playing(s) && session_matches_track(s, expected_title, expected_artist))
+        .or_else(|| {
+            sessions
+                .iter()
+                .find(|s| session_matches_track(s, expected_title, expected_artist))
+        })?;
+    let props = session.TryGetMediaPropertiesAsync().ok()?.get().ok()?;
+    let thumb_ref = props.Thumbnail().ok()?;
+    let stream = thumb_ref.OpenReadAsync().ok()?.get().ok()?;
+    let decoder = BitmapDecoder::CreateAsync(&stream).ok()?.get().ok()?;
+    let src_w = decoder.PixelWidth().ok()?;
+    let src_h = decoder.PixelHeight().ok()?;
+    if src_w == 0 || src_h == 0 {
+        return None;
+    }
+    let scale = (128.0 / (src_w.max(src_h) as f32)).min(1.0);
+    let dst_w = ((src_w as f32) * scale).round().max(1.0) as u32;
+    let dst_h = ((src_h as f32) * scale).round().max(1.0) as u32;
+    let transform = BitmapTransform::new().ok()?;
+    let _ = transform.SetScaledWidth(dst_w);
+    let _ = transform.SetScaledHeight(dst_h);
+    let provider = decoder
+        .GetPixelDataTransformedAsync(
+            BitmapPixelFormat::Bgra8,
+            BitmapAlphaMode::Premultiplied,
+            &transform,
+            ExifOrientationMode::RespectExifOrientation,
+            ColorManagementMode::DoNotColorManage,
+        )
+        .ok()?
+        .get()
+        .ok()?;
+    let bytes = provider.DetachPixelData().ok()?;
+    if bytes.len() < (dst_w * dst_h * 4) as usize {
+        return None;
+    }
+    Some((dst_w, dst_h, bytes.to_vec()))
+}
+
+fn query_thumbnail_matching(
+    ignore_apps: &[String],
+    expected_title: &str,
+    expected_artist: &str,
+) -> Option<(String, Vec<u8>)> {
+    let sessions = collect_sessions(ignore_apps).ok()?;
+    let is_playing = |s: &GlobalSystemMediaTransportControlsSession| {
+        s.GetPlaybackInfo()
+            .and_then(|info| info.PlaybackStatus())
+            .is_ok_and(|st| st == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
+    };
+    let session = sessions
+        .iter()
+        .find(|s| is_playing(s) && session_matches_track(s, expected_title, expected_artist))
+        .or_else(|| {
+            sessions
+                .iter()
+                .find(|s| session_matches_track(s, expected_title, expected_artist))
+        })?;
+    let props = session.TryGetMediaPropertiesAsync().ok()?.get().ok()?;
+    let thumb_ref = props.Thumbnail().ok()?;
+    let stream = thumb_ref.OpenReadAsync().ok()?.get().ok()?;
+    let size = usize::try_from(stream.Size().ok()?).ok()?;
+    if size == 0 || size > 4 * 1024 * 1024 {
+        return None;
+    }
+    let content_type = stream
+        .ContentType()
+        .map_or_else(|_| "image/jpeg".to_owned(), |s| s.to_string_lossy());
+    let reader = DataReader::CreateDataReader(&stream).ok()?;
+    let loaded = reader.LoadAsync(u32::try_from(size).ok()?).ok()?.get().ok()? as usize;
+    if loaded == 0 {
+        return None;
+    }
+    let mut bytes = vec![0u8; loaded];
+    reader.ReadBytes(&mut bytes).ok()?;
+    let mime = if content_type.starts_with("image/") {
+        content_type
+    } else {
+        "image/jpeg".to_owned()
+    };
+    Some((mime, bytes))
 }
 
 fn query_thumbnail_inner(ignore_apps: &[String]) -> Option<(String, Vec<u8>)> {
@@ -771,4 +1007,56 @@ mod tests {
         );
         assert!(parse_media_window_title("firefox.exe", "YouTube — Mozilla Firefox").is_none());
     }
+}
+
+
+/// Decodes raw JPEG/PNG image bytes into premultiplied BGRA `(w, h, bytes)` scaled to <= 128x128
+/// using Windows Imaging (`BitmapDecoder`) on an MTA thread.
+pub fn decode_image_bytes_to_bgra(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    if bytes.is_empty() || bytes.len() > 8 * 1024 * 1024 {
+        return None;
+    }
+    let owned = bytes.to_vec();
+    run_on_mta(move || Ok(decode_image_bytes_inner(&owned)))
+        .ok()
+        .flatten()
+}
+
+fn decode_image_bytes_inner(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    let stream = InMemoryRandomAccessStream::new().ok()?;
+    let writer = DataWriter::CreateDataWriter(&stream).ok()?;
+    writer.WriteBytes(bytes).ok()?;
+    writer.StoreAsync().ok()?.get().ok()?;
+    writer.FlushAsync().ok()?.get().ok()?;
+    let _ = writer.DetachStream();
+    stream.Seek(0).ok()?;
+
+    let decoder = BitmapDecoder::CreateAsync(&stream).ok()?.get().ok()?;
+    let src_w = decoder.PixelWidth().ok()?;
+    let src_h = decoder.PixelHeight().ok()?;
+    if src_w == 0 || src_h == 0 {
+        return None;
+    }
+    let scale = (128.0 / (src_w.max(src_h) as f32)).min(1.0);
+    let dst_w = ((src_w as f32) * scale).round().max(1.0) as u32;
+    let dst_h = ((src_h as f32) * scale).round().max(1.0) as u32;
+    let transform = BitmapTransform::new().ok()?;
+    let _ = transform.SetScaledWidth(dst_w);
+    let _ = transform.SetScaledHeight(dst_h);
+    let provider = decoder
+        .GetPixelDataTransformedAsync(
+            BitmapPixelFormat::Bgra8,
+            BitmapAlphaMode::Premultiplied,
+            &transform,
+            ExifOrientationMode::RespectExifOrientation,
+            ColorManagementMode::DoNotColorManage,
+        )
+        .ok()?
+        .get()
+        .ok()?;
+    let px = provider.DetachPixelData().ok()?;
+    if px.len() < (dst_w * dst_h * 4) as usize {
+        return None;
+    }
+    Some((dst_w, dst_h, px.to_vec()))
 }
