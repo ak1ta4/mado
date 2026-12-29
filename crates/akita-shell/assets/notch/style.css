@@ -812,3 +812,6 @@ input[type=range], input[type=range]::-webkit-slider-thumb, select, [data-tray],
 .ai-q-bar span.crit { background: #ff6b6b !important; }
 .ai-q-bar span.old { background: var(--sub) !important; }
 .ai-q-sub { font-size: 10px; color: var(--sub); }
+
+/* Permanent bar cleanup: hide Gaming Mode icon, CPU/RAM/GPU stats, and net up/down */
+#barGaming, #barStats, #barNet { display: none !important; }
