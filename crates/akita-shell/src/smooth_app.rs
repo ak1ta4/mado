@@ -947,17 +947,51 @@ impl SmoothShell {
             unsafe {
                 let _ = ShowWindow(self.hwnd, SW_HIDE);
             }
-        } else {
-            // Re-enable Mado: hide native taskbars, restore top AppBar, show Mado bar
-            self._taskbar_guard = Some(TaskbarHideGuard::hide(self.config.smooth.hide_secondary_taskbar));
-            if self.config.app_bar {
-                if let Ok(g) = AppBarGuard::new(self.hwnd, self.top_reserve) {
-                    self._app_bar = Some(g);
-                }
+            if let Some(wm) = self._embedded_glazewm.as_ref() {
+                wm.refresh_work_area();
             }
+        } else {
+            // Re-enable Mado: refresh monitor geometry, show Mado FIRST so SHAppBarMessage succeeds
+            // reliably, hide native taskbars, restore exact top AppBar reservation, and force GlazeWM
+            // to re-read the updated work area so tiled windows never sit behind Mado's bar.
+            self.monitor_rect = primary_monitor_rect();
+            self.dpi_scale = primary_monitor_dpi_scale();
+            self.top_reserve = (48.0 * self.dpi_scale).round() as i32;
+            let (mx, my, mw, _) = self.monitor_rect;
             self.is_fullscreen = false;
             unsafe {
                 let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+                let _ = SetWindowPos(
+                    self.hwnd,
+                    HWND::default(),
+                    mx,
+                    my,
+                    mw,
+                    self.overlay_height,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+            self.apply_window_region();
+
+            self._taskbar_guard = Some(TaskbarHideGuard::hide(
+                self.config.smooth.hide_secondary_taskbar,
+            ));
+            if self.config.app_bar {
+                match AppBarGuard::new_with_rect_and_callback(
+                    self.hwnd,
+                    (mx, my, mx + mw, my + self.top_reserve),
+                    0,
+                ) {
+                    Ok(g) => {
+                        self._app_bar = Some(g);
+                    }
+                    Err(err) => {
+                        warn!(error = %err, "failed to restore Smooth AppBarGuard after Gaming Mode");
+                    }
+                }
+            }
+            if let Some(wm) = self._embedded_glazewm.as_ref() {
+                wm.refresh_work_area();
             }
             self.emit_js("toast", &json!({ "title": "Modo Juego", "sub": "Desactivado · Mado activo" }));
         }

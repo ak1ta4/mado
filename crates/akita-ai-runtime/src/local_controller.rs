@@ -370,10 +370,14 @@ fn is_tcp_port_listening_v4(port: u16) -> bool {
         }
 
         // SAFETY: `count` rows fit inside `buffer` as verified above.
+        // Only match loopback (`127.0.0.1`) or wildcard (`0.0.0.0`) listeners so LAN/Tailscale
+        // port-forwarding proxies (e.g. `tailscaled` or `svchost` portproxy) do not cause false positives.
         let rows = unsafe { std::slice::from_raw_parts(rows_ptr, count) };
         return rows.iter().any(|row| {
+            let ip = std::net::Ipv4Addr::from(row.dwLocalAddr.to_ne_bytes());
             row.dwState == MIB_TCP_STATE_LISTEN.0 as u32
                 && u16::from_be(row.dwLocalPort as u16) == port
+                && (ip.is_unspecified() || ip.is_loopback())
         });
     }
     false
@@ -446,10 +450,13 @@ fn is_tcp_port_listening_v6(port: u16) -> bool {
         }
 
         // SAFETY: `count` rows fit inside `buffer` as verified above.
+        // Only match IPv6 loopback (`::1`) or wildcard (`::`) listeners.
         let rows = unsafe { std::slice::from_raw_parts(rows_ptr, count) };
         return rows.iter().any(|row| {
+            let ip = std::net::Ipv6Addr::from(row.ucLocalAddr);
             row.dwState == MIB_TCP_STATE_LISTEN.0 as u32
                 && u16::from_be(row.dwLocalPort as u16) == port
+                && (ip.is_unspecified() || ip.is_loopback())
         });
     }
     false

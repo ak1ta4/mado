@@ -288,12 +288,13 @@ impl LocalAiManager {
             let _ = c.kill();
             let _ = c.wait();
         }
-        // Stop managed/external Tintero (:8085) and llama-server (:8080) processes without touching
-        // any unrelated control agents (e.g. :8086).
+        // Stop managed/external Tintero (:8085) and llama-server (:8080) processes bound on loopback/wildcard
+        // without touching system/network proxies (`tailscaled`, `svchost`) or unrelated agents (e.g. :8086).
         let cmd = "$ports = @(8080,8085); \
             Get-NetTCPConnection -LocalPort $ports -State Listen -ErrorAction SilentlyContinue | \
+            Where-Object { $_.LocalAddress -in @('127.0.0.1','0.0.0.0','::1','::') } | \
             Select-Object -ExpandProperty OwningProcess -Unique | \
-            ForEach-Object { if ($_ -gt 4) { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue } }; \
+            ForEach-Object { if ($_ -gt 4) { $p = Get-Process -Id $_ -ErrorAction SilentlyContinue; if ($p -and $p.ProcessName -notin @('svchost','tailscaled','System')) { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue } } }; \
             Get-Process -Name 'llama-server','tintero','tintero-server','tintero-qwen4' -ErrorAction SilentlyContinue | \
             Stop-Process -Force -ErrorAction SilentlyContinue; \
             Get-CimInstance Win32_Process -Filter \"Name='python.exe' OR Name='pythonw.exe' OR Name='powershell.exe' OR Name='pwsh.exe'\" -ErrorAction SilentlyContinue | \
