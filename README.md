@@ -17,7 +17,8 @@
 </p>
 
 <p align="center">
-  <img src="assets/mado-demo.gif" alt="Mado (窓) — Interactive OLED Top Bar & Notch Demo" width="100%" />
+  <img src="assets/mado-demo.gif" alt="Mado (窓) — Interactive OLED Top Bar & Notch Demo" width="100%" /><br />
+  <sub><a href="assets/mado-demo.mp4">Watch full native 4K 60fps MP4 (10 MB)</a></sub>
 </p>
 
 ---
