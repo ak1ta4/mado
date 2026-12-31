@@ -883,7 +883,93 @@
     return `${Number(parts[2])} ${mon}${hm ? ' · ' + hm : ''}`;
   }
 
-  function buildMonthCells(y, m, todayKey, dueDays) {
+  const AI_RESET_PROVIDERS = [
+    { id: 'agy', name: 'Antigravity', short: 'Antigravity', key: 'agyWindows' },
+    { id: 'oc', name: 'OpenCode Go', short: 'OpenCode', key: 'ocWindows' },
+    { id: 'codex', name: 'Codex', short: 'Codex', key: 'codexWindows' },
+  ];
+
+  function fmtShortResetDay(d) {
+    const dows = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
+    const mons = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+    return `${dows[d.getDay()]} ${d.getDate()} ${mons[d.getMonth()]}`;
+  }
+
+  function getWeeklyAiResets() {
+    const q = (state && state.quotas) || {};
+    const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const out = [];
+    for (const p of AI_RESET_PROVIDERS) {
+      const wins = Array.isArray(q[p.key]) ? q[p.key] : [];
+      const weekly = wins.find((w) => /7d|seman|week/i.test(String((w && w.label) || '')));
+      if (!weekly || !weekly.reset) continue;
+      const ms = Date.parse(weekly.reset);
+      if (Number.isNaN(ms)) continue;
+      const rawDate = new Date(ms);
+      let baseDay = new Date(rawDate.getFullYear(), rawDate.getMonth(), rawDate.getDate());
+      let shifted = false;
+      let guard = 0;
+      while (baseDay < todayStart && guard++ < 520) {
+        shifted = true;
+        baseDay = new Date(baseDay.getFullYear(), baseDay.getMonth(), baseDay.getDate() + 7);
+      }
+      const base = new Date(baseDay.getFullYear(), baseDay.getMonth(), baseDay.getDate(), rawDate.getHours(), rawDate.getMinutes());
+      out.push({
+        id: p.id,
+        name: p.name,
+        short: p.short,
+        base,
+        time: `${pad2(base.getHours())}:${pad2(base.getMinutes())}`,
+        used: weekly.used != null ? weekly.used : null,
+        shifted,
+      });
+    }
+    return out;
+  }
+
+  function monthGridBounds(y, m) {
+    const first = new Date(y, m, 1);
+    const startDow = (first.getDay() + 6) % 7;
+    const start = new Date(y, m, 1 - startDow);
+    const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 41);
+    return { start, end };
+  }
+
+  function buildWeeklyResetMap(resets, rangeStart, rangeEnd) {
+    const map = new Map();
+    for (const r of resets) {
+      let cur = new Date(r.base.getFullYear(), r.base.getMonth(), r.base.getDate());
+      let step = 0;
+      while (cur <= rangeEnd && step < 260) {
+        if (cur >= rangeStart) {
+          const dk = dateKey(cur.getFullYear(), cur.getMonth(), cur.getDate());
+          if (!map.has(dk)) map.set(dk, []);
+          const exact = step === 0 && !r.shifted;
+          map.get(dk).push({
+            id: r.id,
+            name: r.name,
+            short: r.short,
+            time: r.time,
+            used: exact ? r.used : null,
+            exact,
+          });
+        }
+        step += 1;
+        cur = new Date(cur.getFullYear(), cur.getMonth(), cur.getDate() + 7);
+      }
+    }
+    return map;
+  }
+
+  function buildResetChipsHtml(items) {
+    return items.map((r) => {
+      const est = r.exact ? '' : ' · est.';
+      return `<span class="cal-reset-chip${r.exact ? '' : ' is-projected'}"><span class="cal-legend-dot reset-${r.id}"></span><span>${escHtml(r.name)}</span><span class="cal-reset-chip-time">${escHtml(r.time)}${est}</span></span>`;
+    }).join('');
+  }
+
+  function buildMonthCells(y, m, todayKey, dueCounts, resetDays) {
     const frag = document.createDocumentFragment();
     const first = new Date(y, m, 1);
     const startDow = (first.getDay() + 6) % 7;
@@ -903,10 +989,38 @@
         dayNum = i - startDow + 1;
       }
       const dk = dateKey(cy, cm, dayNum);
+      const dueCnt = dueCounts.get(dk) || 0;
+      const dayResets = resetDays.get(dk) || [];
+      const hasDots = dueCnt > 0 || dayResets.length > 0;
       const cell = document.createElement('button');
       cell.type = 'button';
-      cell.className = `cal-cell${other ? ' other' : ''}${dk === todayKey ? ' today' : ''}${dk === selectedDayKey ? ' selected' : ''}${dueDays.has(dk) ? ' has-due' : ''}`;
+      cell.className = `cal-cell${other ? ' other' : ''}${dk === todayKey ? ' today' : ''}${dk === selectedDayKey ? ' selected' : ''}${hasDots ? ' has-dots' : ''}`;
       cell.textContent = String(dayNum);
+      if (hasDots) {
+        const tips = [];
+        if (dueCnt > 0) tips.push(`${dueCnt} recordatorio${dueCnt === 1 ? '' : 's'} pendiente${dueCnt === 1 ? '' : 's'}`);
+        dayResets.forEach((r) => {
+          const extra = r.exact
+            ? (r.used != null ? ` · ${r.used}% usado` : '')
+            : ' (estimado)';
+          tips.push(`Reset semanal ${r.name} · ${r.time}${extra}`);
+        });
+        cell.title = tips.join('\n');
+        cell.setAttribute('aria-label', `${dayNum}. ${tips.join('. ')}`);
+        const dots = document.createElement('span');
+        dots.className = 'cal-dots';
+        if (dueCnt > 0) {
+          const dEl = document.createElement('i');
+          dEl.className = 'cal-dot due';
+          dots.appendChild(dEl);
+        }
+        dayResets.forEach((r) => {
+          const dEl = document.createElement('i');
+          dEl.className = `cal-dot reset-${r.id}${r.exact ? '' : ' is-projected'}`;
+          dots.appendChild(dEl);
+        });
+        cell.appendChild(dots);
+      }
       cell.addEventListener('click', () => {
         selectedDayKey = selectedDayKey === dk ? '' : dk;
         renderCalendar();
@@ -918,23 +1032,69 @@
     return frag;
   }
 
+  function renderCalendarLegend(weeklyResets, hasProjected) {
+    const leg = $('cal-legend');
+    if (!leg) return;
+    const parts = weeklyResets.map((r) => {
+      const dayLbl = fmtShortResetDay(r.base);
+      const est = r.shifted ? ' est.' : '';
+      const usedTxt = (!r.shifted && r.used != null) ? ` (${r.used}% usado)` : '';
+      const tip = `${r.name} · Reset semanal: ${dayLbl} · ${r.time}${est}${usedTxt}`;
+      const label = calLarge ? r.name : r.short;
+      const dateSpan = calLarge ? `<span class="cal-legend-date">${escHtml(dayLbl)}${est}</span>` : '';
+      return `<span class="cal-legend-item" title="${escHtml(tip)}"><span class="cal-legend-dot reset-${r.id}"></span><span>${escHtml(label)}</span>${dateSpan}</span>`;
+    });
+    parts.push(`<span class="cal-legend-item" title="Recordatorios pendientes"><span class="cal-legend-dot due"></span><span>Recordatorios</span></span>`);
+    if (calLarge && hasProjected) {
+      parts.push('<span class="cal-legend-hint">tenue = semanal est.</span>');
+    }
+    const html = parts.join('');
+    if (leg.dataset.sig !== html) {
+      leg.dataset.sig = html;
+      leg.innerHTML = html;
+    }
+  }
+
   function renderCalendar() {
     const months = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
     const y = calDate.getFullYear();
     const m = calDate.getMonth();
 
     const todoList = (state && state.todos && Array.isArray(state.todos.todos)) ? state.todos.todos : [];
-    const dueDays = new Set(todoList.filter((t) => !t.done && t.due && t.due.length >= 10).map((t) => t.due.slice(0, 10)));
+    const dueCounts = new Map();
+    todoList.forEach((t) => {
+      if (!t.done && t.due && t.due.length >= 10) {
+        const dk = t.due.slice(0, 10);
+        dueCounts.set(dk, (dueCounts.get(dk) || 0) + 1);
+      }
+    });
 
     const today = new Date();
     const todayKey = dateKey(today.getFullYear(), today.getMonth(), today.getDate());
     const todayY = today.getFullYear();
     const todayM = today.getMonth();
-    const calSig = `${calLarge ? 'multi' : 'single'}-${y}-${m}-${todayKey}-${selectedDayKey}-${[...dueDays].sort().join(',')}`;
+
+    const weeklyResets = getWeeklyAiResets();
+    const bounds = calLarge
+      ? { start: monthGridBounds(y, m).start, end: monthGridBounds(y, m + 5).end }
+      : monthGridBounds(y, m);
+    const resetDays = buildWeeklyResetMap(weeklyResets, bounds.start, bounds.end);
+    let hasProjected = false;
+    for (const arr of resetDays.values()) {
+      if (arr.some((x) => !x.exact)) { hasProjected = true; break; }
+    }
+
+    const dueSig = [...dueCounts.entries()].sort().map(([k, v]) => `${k}:${v}`).join(',');
+    const resetsSig = weeklyResets.map((r) => `${r.id}:${dateKey(r.base.getFullYear(), r.base.getMonth(), r.base.getDate())}@${r.time}:${r.shifted ? 's' : 'e'}:${r.used ?? ''}`).join(',');
+    const calSig = `${calLarge ? 'multi' : 'single'}-${y}-${m}-${todayKey}-${selectedDayKey}-${dueSig}-${resetsSig}`;
 
     const multi = $('cal-multi');
     const multiFoot = $('cal-multi-foot');
+    const multiResets = $('cal-multi-resets');
+    const dayResetsBox = $('cal-day-resets');
     const jumpToday = $('cal-jump-today');
+
+    renderCalendarLegend(weeklyResets, hasProjected);
 
     if (calLarge) {
       const endDate = new Date(y, m + 5, 1);
@@ -945,6 +1105,7 @@
         : `${months[m]} ${y} — ${months[em]} ${ey}`;
       if (jumpToday) jumpToday.classList.remove('hidden');
       if (multi) multi.classList.remove('hidden');
+      if (dayResetsBox) dayResetsBox.classList.add('hidden');
 
       if (multi && multi.dataset.sig !== calSig) {
         multi.dataset.sig = calSig;
@@ -969,7 +1130,7 @@
 
           const mGrid = document.createElement('div');
           mGrid.className = 'cal-mini-grid';
-          mGrid.appendChild(buildMonthCells(my, mm, todayKey, dueDays));
+          mGrid.appendChild(buildMonthCells(my, mm, todayKey, dueCounts, resetDays));
           card.appendChild(mGrid);
 
           multi.appendChild(card);
@@ -979,12 +1140,26 @@
       if (multiFoot) {
         if (selectedDayKey) {
           const dayItems = todoList.filter((t) => !t.done && (t.due || '').startsWith(selectedDayKey));
+          const selResets = resetDays.get(selectedDayKey) || [];
           $('cal-multi-info').textContent = dayItems.length
             ? `${fmtDueBadge(selectedDayKey)} · ${dayItems.length} recordatorio${dayItems.length === 1 ? '' : 's'} pendiente${dayItems.length === 1 ? '' : 's'}`
             : `${fmtDueBadge(selectedDayKey)} · Sin recordatorios pendientes`;
+          if (multiResets) {
+            if (selResets.length) {
+              const rHtml = buildResetChipsHtml(selResets);
+              if (multiResets.dataset.sig !== rHtml) {
+                multiResets.dataset.sig = rHtml;
+                multiResets.innerHTML = rHtml;
+              }
+              multiResets.classList.remove('hidden');
+            } else {
+              multiResets.classList.add('hidden');
+            }
+          }
           multiFoot.classList.remove('hidden');
         } else {
           multiFoot.classList.add('hidden');
+          if (multiResets) multiResets.classList.add('hidden');
         }
       }
 
@@ -996,6 +1171,21 @@
     if (jumpToday) jumpToday.classList.add('hidden');
     if (multi) multi.classList.add('hidden');
     if (multiFoot) multiFoot.classList.add('hidden');
+    if (multiResets) multiResets.classList.add('hidden');
+
+    if (dayResetsBox) {
+      const selResets = selectedDayKey ? (resetDays.get(selectedDayKey) || []) : [];
+      if (selResets.length) {
+        const html = `<div class="cal-day-resets-lbl">Reset semanal · ${escHtml(fmtDueBadge(selectedDayKey))}</div><div class="cal-reset-chips">${buildResetChipsHtml(selResets)}</div>`;
+        if (dayResetsBox.dataset.sig !== html) {
+          dayResetsBox.dataset.sig = html;
+          dayResetsBox.innerHTML = html;
+        }
+        dayResetsBox.classList.remove('hidden');
+      } else {
+        dayResetsBox.classList.add('hidden');
+      }
+    }
 
     const grid = $('cal-grid');
     if (grid.dataset.sig === calSig) {
@@ -1004,7 +1194,7 @@
     }
     grid.dataset.sig = calSig;
     grid.innerHTML = '';
-    grid.appendChild(buildMonthCells(y, m, todayKey, dueDays));
+    grid.appendChild(buildMonthCells(y, m, todayKey, dueCounts, resetDays));
     updateDuePickerChip();
   }
 
