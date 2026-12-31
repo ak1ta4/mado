@@ -60,7 +60,8 @@ fn try_launch_deelevated(
     Foundation::{CloseHandle, HANDLE},
     Security::{
       DuplicateTokenEx, SecurityImpersonation, TokenPrimary,
-      TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_QUERY,
+      TOKEN_ADJUST_DEFAULT, TOKEN_ADJUST_SESSIONID, TOKEN_ASSIGN_PRIMARY,
+      TOKEN_DUPLICATE, TOKEN_QUERY,
     },
     System::Threading::{
       CreateProcessWithTokenW, OpenProcess, OpenProcessToken,
@@ -110,7 +111,11 @@ fn try_launch_deelevated(
   let dup_result = unsafe {
     DuplicateTokenEx(
       token,
-      TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY,
+      TOKEN_QUERY
+        | TOKEN_DUPLICATE
+        | TOKEN_ASSIGN_PRIMARY
+        | TOKEN_ADJUST_DEFAULT
+        | TOKEN_ADJUST_SESSIONID,
       None,
       SecurityImpersonation,
       TokenPrimary,
