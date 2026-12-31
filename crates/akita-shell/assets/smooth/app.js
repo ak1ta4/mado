@@ -727,6 +727,8 @@
     setQ('bar-oc-5h', q.oc5h);
     setQ('bar-oc-7d', q.oc7d);
     setQ('bar-oc-30d', q.oc30d);
+    setQ('bar-codex-5h', q.codex5h);
+    setQ('bar-codex-7d', q.codex7d);
 
     // Live Local AI pill in right island (Qwen logo + live tok/s, prefill & VRAM)
     const lai = state.localAi || {};
@@ -1168,6 +1170,10 @@
       { label: '5h', used: q.oc5h, reset: '' },
       { label: '30d', used: q.oc30d, reset: '' },
     ];
+    const codexWindows = (q.codexWindows && q.codexWindows.length) ? q.codexWindows : [
+      { label: '7d', used: q.codex7d, reset: '' },
+      { label: '5h', used: q.codex5h, reset: '' },
+    ];
     const pickWin = (wins, re, fallback) => {
       const found = wins.find((w) => re.test(String(w.label || '')));
       return {
@@ -1179,6 +1185,8 @@
     const agy5 = pickWin(agyWindows, /5h/i, q.agy5h);
     const oc7 = pickWin(ocWindows, /7d|seman|week/i, q.oc7d);
     const oc5 = pickWin(ocWindows, /5h/i, q.oc5h);
+    const cx7 = pickWin(codexWindows, /7d|seman|week/i, q.codex7d);
+    const cx5 = pickWin(codexWindows, /5h/i, q.codex5h);
     const cards = [
       {
         name: 'Antigravity',
@@ -1197,6 +1205,15 @@
           { tag: '5 horas · 5h', value: oc5.value, reset: oc5.reset },
         ],
         windows: ocWindows,
+      },
+      {
+        name: 'Codex',
+        accent: 'var(--green)',
+        rings: [
+          { tag: 'Semanal · 7d', value: cx7.value, reset: cx7.reset },
+          { tag: '5 horas · 5h', value: cx5.value, reset: cx5.reset },
+        ],
+        windows: codexWindows,
       },
     ];
 

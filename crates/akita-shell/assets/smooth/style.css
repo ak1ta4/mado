@@ -719,26 +719,27 @@ button { cursor: pointer; }
 /* ==================== TAB 2: IA DONUTS (Image #2) ==================== */
 .ai-donuts-grid {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 12px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
 }
 .ai-donut-card {
   background: var(--bg-card);
   border: 1px solid var(--border);
   border-radius: 14px;
-  padding: 16px;
-  display: flex; flex-direction: column; align-items: center; gap: 12px;
+  padding: 14px 10px;
+  display: flex; flex-direction: column; align-items: center; gap: 11px;
+  min-width: 0;
 }
 .ai-donuts-pair {
-  display: flex; align-items: stretch; justify-content: center; gap: 20px; width: 100%;
+  display: flex; align-items: stretch; justify-content: center; gap: 8px; width: 100%;
 }
 .donut-item {
-  display: flex; flex-direction: column; align-items: center; gap: 7px; flex: 1;
+  display: flex; flex-direction: column; align-items: center; gap: 7px; flex: 1; min-width: 0;
 }
 .donut-tag {
-  font-family: var(--mono); font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em;
+  font-family: var(--mono); font-size: 10px; font-weight: 700; letter-spacing: 0.04em;
   text-transform: uppercase; color: var(--text);
-  padding: 2px 9px; border-radius: 99px;
+  padding: 2px 7px; border-radius: 99px;
   background: var(--bg-card-2); border: 1px solid var(--border-strong);
   white-space: nowrap;
 }

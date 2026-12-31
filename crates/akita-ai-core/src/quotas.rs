@@ -279,7 +279,13 @@ pub fn parse_claude_usage(json: &str) -> Result<ProviderQuota, QuotaParseError> 
     })
 }
 
-/// Parses Codex or `OpenCode` usage JSON into a [`ProviderQuota`].
+/// Parses Codex usage JSON into a [`ProviderQuota`].
+///
+/// Supports the ChatGPT backend `GET /backend-api/wham/usage` payload
+/// (`rate_limit.primary_window` / `secondary_window`) and legacy local
+/// `usage.json` shapes. Windows are labelled from `limit_window_seconds`
+/// (18000 -> `5h`, 604800 -> `7d`) instead of assuming slot order, so plans
+/// with a single weekly window still display correctly.
 pub fn parse_codex_usage(json: &str) -> Result<ProviderQuota, QuotaParseError> {
     let value: Value = serde_json::from_str(json)?;
     let provider = value
@@ -290,17 +296,21 @@ pub fn parse_codex_usage(json: &str) -> Result<ProviderQuota, QuotaParseError> {
     let mut windows = Vec::new();
 
     if let Some(rate_limit) = value.get("rate_limit") {
-        if let Some(primary) = rate_limit.get("primary_window")
-            && let Some(w) =
-                parse_window_value(primary, Some(&label_from_window_seconds(primary, "5h")))
-        {
-            windows.push(w);
-        }
-        if let Some(secondary) = rate_limit.get("secondary_window")
-            && let Some(w) =
-                parse_window_value(secondary, Some(&label_from_window_seconds(secondary, "7d")))
-        {
-            windows.push(w);
+        let slots = [("primary_window", "5h"), ("secondary_window", "7d")];
+        for (key, fallback) in slots {
+            let Some(node) = rate_limit.get(key) else {
+                continue;
+            };
+            let label = label_from_window_seconds(node, fallback);
+            if let Some(w) = parse_window_value(node, Some(&label)) {
+                // Avoid duplicate labels if a plan reports the same span twice.
+                if !windows
+                    .iter()
+                    .any(|existing: &QuotaWindow| existing.label == w.label)
+                {
+                    windows.push(w);
+                }
+            }
         }
     }
 
@@ -662,6 +672,56 @@ mod tests {
         let q_oc = parse_codex_usage(opencode_json).unwrap();
         assert_eq!(q_oc.provider, "OpenCode");
         assert_eq!(compact_bar_label(&q_oc), "20%");
+    }
+
+    #[test]
+    fn parses_codex_wham_usage_live_shape_and_single_weekly_window() {
+        let live = r#"{
+            "plan_type": "plus",
+            "rate_limit": {
+                "allowed": true,
+                "limit_reached": false,
+                "primary_window": {
+                    "used_percent": 0,
+                    "limit_window_seconds": 18000,
+                    "reset_after_seconds": 17873,
+                    "reset_at": 1798756831
+                },
+                "secondary_window": {
+                    "used_percent": 12,
+                    "limit_window_seconds": 604800,
+                    "reset_after_seconds": 604673,
+                    "reset_at": 1799343631
+                }
+            },
+            "additional_rate_limits": null,
+            "code_review_rate_limit": null
+        }"#;
+        let q = parse_codex_usage(live).expect("live wham usage");
+        assert_eq!(q.provider, "Codex");
+        assert_eq!(q.windows.len(), 2);
+        assert_eq!(q.windows[0].label, "5h");
+        assert!((q.windows[0].used_percent - 0.0).abs() < 0.01);
+        assert_eq!(q.windows[0].resets_at.unwrap().timestamp(), 1_798_756_831);
+        assert_eq!(q.windows[1].label, "7d");
+        assert!((q.windows[1].used_percent - 12.0).abs() < 0.01);
+        assert_eq!(q.windows[1].resets_at.unwrap().timestamp(), 1_799_343_631);
+
+        let weekly_only = r#"{
+            "plan_type": "team",
+            "rate_limit": {
+                "primary_window": {
+                    "used_percent": 9,
+                    "limit_window_seconds": 604800,
+                    "reset_at": 1799343631
+                },
+                "secondary_window": null
+            }
+        }"#;
+        let q_weekly = parse_codex_usage(weekly_only).expect("weekly only");
+        assert_eq!(q_weekly.windows.len(), 1);
+        assert_eq!(q_weekly.windows[0].label, "7d");
+        assert!((q_weekly.windows[0].used_percent - 9.0).abs() < 0.01);
     }
 
     #[test]

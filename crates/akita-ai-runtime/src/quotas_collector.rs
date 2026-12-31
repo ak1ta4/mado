@@ -123,6 +123,8 @@ pub fn fetch_antigravity_quota() -> ProviderQuota {
 
 const OPENCODE_GO_USAGE_URL: &str = "https://opencode.ai/zen/go/v1/usage";
 const OPENCODE_POLL_INTERVAL: Duration = Duration::from_secs(180);
+const CODEX_USAGE_URL: &str = "https://chatgpt.com/backend-api/wham/usage";
+const CODEX_POLL_INTERVAL: Duration = Duration::from_secs(180);
 
 fn is_valid_api_key(raw: &str) -> bool {
     let trimmed = raw.trim();
@@ -403,17 +405,146 @@ fn find_newest_plan_history(roots: &[PathBuf]) -> Option<PathBuf> {
     })
 }
 
-/// Reads Codex/OpenCode usage JSON if a local usage file exists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CodexAuth {
+    access_token: String,
+    account_id: Option<String>,
+}
+
+fn extract_codex_auth_from_json(raw: &str) -> Option<CodexAuth> {
+    let val: Value = serde_json::from_str(raw).ok()?;
+    let tokens = val.get("tokens");
+    let access = tokens
+        .and_then(|t| t.get("access_token"))
+        .or_else(|| val.get("access_token"))
+        .and_then(Value::as_str)?;
+    if !is_valid_api_key(access) {
+        return None;
+    }
+    let account_id = tokens
+        .and_then(|t| t.get("account_id"))
+        .or_else(|| val.get("account_id"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.chars().any(char::is_control))
+        .map(ToOwned::to_owned);
+
+    Some(CodexAuth {
+        access_token: access.trim().to_owned(),
+        account_id,
+    })
+}
+
+fn codex_home_dir() -> Option<PathBuf> {
+    if let Ok(dir) = std::env::var("CODEX_HOME") {
+        let trimmed = dir.trim();
+        if !trimmed.is_empty() {
+            return Some(PathBuf::from(trimmed));
+        }
+    }
+    dirs::home_dir().map(|home| home.join(".codex"))
+}
+
+/// Reads the ChatGPT OAuth tokens written by `codex login` from
+/// `%USERPROFILE%\.codex\auth.json` (or `$CODEX_HOME/auth.json`).
+fn read_codex_auth() -> Option<CodexAuth> {
+    let mut candidates = Vec::new();
+    if let Some(home) = codex_home_dir() {
+        candidates.push(home.join("auth.json"));
+    }
+    if let Some(config) = dirs::config_dir() {
+        candidates.push(config.join("codex").join("auth.json"));
+    }
+    for path in candidates {
+        if let Ok(raw) = fs::read_to_string(&path)
+            && let Some(auth) = extract_codex_auth_from_json(&raw)
+        {
+            return Some(auth);
+        }
+    }
+    None
+}
+
+/// Fetches Codex (ChatGPT plan) quota from `GET https://chatgpt.com/backend-api/wham/usage`
+/// using the local `codex login` credentials, with a 3-minute in-memory cooldown and
+/// disk cache fallback.
+///
+/// Passes the bearer token and account id via `curl` stdin config (`-K -`) so the secret
+/// never appears in process arguments or logs. Returns `None` if Codex is not logged in
+/// and no cached provider exists.
+pub fn fetch_codex_quota() -> Option<ProviderQuota> {
+    type CacheEntry = (Instant, Option<ProviderQuota>);
+    static CACHE: OnceLock<Mutex<Option<CacheEntry>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(None));
+
+    if let Ok(guard) = cache.lock()
+        && let Some((ts, cached)) = guard.as_ref()
+        && ts.elapsed() < CODEX_POLL_INTERVAL
+    {
+        return cached.clone();
+    }
+
+    let fetched = read_codex_auth().and_then(|auth| {
+        let mut cmd = Command::new("curl.exe");
+        cmd.args(["-sSL", "--max-time", "8", "-K", "-", CODEX_USAGE_URL])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+
+        cmd.spawn().ok().and_then(|mut child| {
+            if let Some(mut stdin) = child.stdin.take() {
+                let escaped_token = auth.access_token.replace('\\', "\\\\").replace('"', "\\\"");
+                let _ = writeln!(stdin, "header = \"Authorization: Bearer {escaped_token}\"");
+                if let Some(account_id) = auth.account_id.as_deref() {
+                    let escaped_account = account_id.replace('\\', "\\\\").replace('"', "\\\"");
+                    let _ = writeln!(stdin, "header = \"ChatGPT-Account-Id: {escaped_account}\"");
+                }
+                let _ = writeln!(stdin, "header = \"Accept: application/json\"");
+            }
+            let output = child.wait_with_output().ok()?;
+            if !output.status.success() || output.stdout.is_empty() {
+                return None;
+            }
+            let body = String::from_utf8_lossy(&output.stdout);
+            parse_codex_usage(&body).ok()
+        })
+    });
+
+    let result = if let Some(quota) = fetched {
+        update_cached_provider(&quota);
+        Some(quota)
+    } else {
+        load_cached_provider("Codex").map(|cached| ProviderQuota {
+            status_note: Some("cached".to_owned()),
+            ..cached
+        })
+    };
+
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some((Instant::now(), result.clone()));
+    }
+    result
+}
+
+/// Reads Codex usage from the live ChatGPT backend (preferred), falling back to
+/// legacy local `usage.json` files when offline and no cache exists.
 pub fn read_codex_quota() -> Option<ProviderQuota> {
+    if let Some(quota) = fetch_codex_quota() {
+        return Some(quota);
+    }
     let home = dirs::home_dir()?;
     let candidates = [
-        home.join(".codex").join("usage.json"),
-        home.join(".local")
-            .join("share")
-            .join("opencode")
-            .join("usage.json"),
+        codex_home_dir().map(|dir| dir.join("usage.json")),
+        Some(
+            home.join(".local")
+                .join("share")
+                .join("opencode")
+                .join("usage.json"),
+        ),
     ];
-    for path in candidates {
+    for path in candidates.into_iter().flatten() {
         if path.is_file()
             && let Ok(content) = fs::read_to_string(&path)
             && let Ok(quota) = parse_codex_usage(&content)
@@ -530,6 +661,31 @@ mod tests {
         assert_eq!(found, file_b);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extracts_codex_auth_tokens_and_ignores_missing_oauth() {
+        let raw = r#"{
+            "auth_mode": "chatgpt",
+            "OPENAI_API_KEY": null,
+            "tokens": {
+                "access_token": "eyJhbGciOiJSUzI1NiJ9.payload.signature",
+                "refresh_token": "rt-secret",
+                "account_id": "acct-1234"
+            }
+        }"#;
+        let auth = extract_codex_auth_from_json(raw).expect("codex auth");
+        assert_eq!(auth.access_token, "eyJhbGciOiJSUzI1NiJ9.payload.signature");
+        assert_eq!(auth.account_id.as_deref(), Some("acct-1234"));
+
+        let api_key_only = r#"{"auth_mode":"apikey","OPENAI_API_KEY":"sk-test-1234567890","tokens":null}"#;
+        assert!(extract_codex_auth_from_json(api_key_only).is_none());
+
+        let bad = r#"{"tokens":{"access_token":"short","account_id":"acct"}}"#;
+        assert!(extract_codex_auth_from_json(bad).is_none());
+
+        let control = r#"{"tokens":{"access_token":"valid-token-1234\nEvil","account_id":"acct"}}"#;
+        assert!(extract_codex_auth_from_json(control).is_none());
     }
 
     #[test]

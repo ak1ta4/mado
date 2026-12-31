@@ -32,7 +32,7 @@
 - **Full System Tray Capture (`Shell_TrayWnd` Proxy + UIPI)** — Captures all tray icons (elevated and standard apps alike via `ChangeWindowMessageFilterEx`), supports pinning icons to the top bar (`barTrayPins`), and provides Mado's own tray menu (**Open config**, **Reload config**, **Restart**, **Exit** without interrupting running local AI servers).
 - **Instant Launcher (`Ctrl+Q`)** — Fuzzy search over Start Menu apps (clean `.exe` icons resolved via `IShellLinkW` with zero shortcut arrow overlay), Steam library games (with real Steam icons), real user files, and persistent **Most Used** history.
 - **Real-Time Performance & Media** — 1-second in-place smooth telemetry (CPU/cores, GPU/VRAM, RAM, disks, network, top processes via `home-dashboard`) and Windows GSMTC media controls with automatic Win32 fallback for **Spotify**, **YouTube**, **Twitch**, and media players.
-- **Local AI & Quota Telemetry (`Alt+Q`)** — Passive start/stop & live Prometheus/VRAM telemetry for **Tintero** and **llama-server** (never wakes sleeping models), plus Antigravity (`agy`) 5h/7d quotas, Razer Synapse mouse battery, and Bluetooth keyboard battery.
+- **Local AI & Quota Telemetry (`Alt+Q`)** — Passive start/stop & live Prometheus/VRAM telemetry for **Tintero** and **llama-server** (never wakes sleeping models), plus Antigravity (`agy`) 5h/7d quotas, OpenCode Go 5h/7d/30d quotas, and Codex / ChatGPT plan 5h/7d quotas (read locally from `%USERPROFILE%\.codex\auth.json` after `codex login`; tokens are never logged or stored in config), Razer Synapse mouse battery, and Bluetooth keyboard battery.
 - **Wallpaper Rotation (`Ctrl+Alt+W`)** — One-key desktop wallpaper rotation over any folder (configurable in `config.toml` or via the native folder picker inside Mado).
 
 ---

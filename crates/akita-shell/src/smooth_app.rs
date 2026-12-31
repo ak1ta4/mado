@@ -11,7 +11,9 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use akita_ai_runtime::quotas_collector::{fetch_antigravity_quota, fetch_opencode_go_quota};
+use akita_ai_runtime::quotas_collector::{
+    fetch_antigravity_quota, fetch_codex_quota, fetch_opencode_go_quota,
+};
 use akita_audio::{AudioManager, set_default_endpoint_all_roles};
 use akita_core::config::AkitaConfig;
 use akita_core::state::{AudioState, MediaState, ProviderQuota};
@@ -219,6 +221,7 @@ enum BgMsg {
     Extras {
         gemini: Option<ProviderQuota>,
         opencode: Option<ProviderQuota>,
+        codex: Option<ProviderQuota>,
         mouse_battery: Option<(u8, bool)>,
         todos: Value,
         weather: Option<Value>,
@@ -272,6 +275,7 @@ struct SmoothShell {
     lang: String,
     gemini: Option<ProviderQuota>,
     opencode: Option<ProviderQuota>,
+    codex: Option<ProviderQuota>,
     mouse_battery: Option<(u8, bool)>,
     local_ai_json: Value,
     todos_json: Value,
@@ -474,6 +478,7 @@ pub fn run(config: AkitaConfig, try_mode: bool) -> Result<(), String> {
         lang: query_keyboard_lang(),
         gemini: None,
         opencode: None,
+        codex: None,
         mouse_battery: initial_mouse,
         local_ai_json: initial_lai,
         todos_json: initial_todos,
@@ -699,6 +704,8 @@ impl SmoothShell {
         let oc_5h = self.opencode.as_ref().and_then(|q| find_quota_used(q, "5h"));
         let oc_7d = self.opencode.as_ref().and_then(|q| find_quota_used(q, "7d").or_else(|| find_quota_used(q, "week")));
         let oc_30d = self.opencode.as_ref().and_then(|q| find_quota_used(q, "30d").or_else(|| find_quota_used(q, "month")));
+        let codex_5h = self.codex.as_ref().and_then(|q| find_quota_used(q, "5h"));
+        let codex_7d = self.codex.as_ref().and_then(|q| find_quota_used(q, "7d").or_else(|| find_quota_used(q, "week")));
 
         let user_name = std::env::var("USERNAME").unwrap_or_else(|_| "akita".to_owned());
 
@@ -731,8 +738,11 @@ impl SmoothShell {
                 "oc5h": oc_5h,
                 "oc7d": oc_7d,
                 "oc30d": oc_30d,
+                "codex5h": codex_5h,
+                "codex7d": codex_7d,
                 "agyWindows": serialize_quota_windows(self.gemini.as_ref()),
                 "ocWindows": serialize_quota_windows(self.opencode.as_ref()),
+                "codexWindows": serialize_quota_windows(self.codex.as_ref()),
             },
             // Pass FULL raw status_json() so JS gets prefill, gen, gpu, apiDisplay, apiUrl, state, models!
             "localAi": self.local_ai_json,
@@ -869,12 +879,14 @@ impl SmoothShell {
                 BgMsg::Extras {
                     gemini,
                     opencode,
+                    codex,
                     mouse_battery,
                     todos,
                     weather,
                 } => {
                     self.gemini = gemini;
                     self.opencode = opencode;
+                    self.codex = codex;
                     self.mouse_battery = mouse_battery;
                     self.todos_json = todos;
                     if let Some(w) = weather {
@@ -2731,6 +2743,7 @@ fn spawn_extras_worker(
         let mut last_weather = Instant::now() - Duration::from_secs(3600);
         let mut last_gemini: Option<ProviderQuota> = None;
         let mut last_opencode: Option<ProviderQuota> = None;
+        let mut last_codex: Option<ProviderQuota> = None;
 
         while !shutdown.load(Ordering::Relaxed) {
             let forced = quota_trigger.swap(false, Ordering::Relaxed);
@@ -2742,6 +2755,9 @@ fn spawn_extras_worker(
                 }
                 if let Some(q) = fetch_opencode_go_quota() {
                     last_opencode = Some(q);
+                }
+                if let Some(q) = fetch_codex_quota() {
+                    last_codex = Some(q);
                 }
             }
 
@@ -2759,6 +2775,7 @@ fn spawn_extras_worker(
             let _ = tx.send(BgMsg::Extras {
                 gemini: last_gemini.clone(),
                 opencode: last_opencode.clone(),
+                codex: last_codex.clone(),
                 mouse_battery,
                 todos,
                 weather: weather_update,
