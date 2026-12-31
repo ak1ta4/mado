@@ -23,7 +23,7 @@ use objc2_core_graphics::{CGError, CGEvent, CGWarpMouseCursorPosition};
 use objc2_foundation::NSString;
 #[cfg(target_os = "windows")]
 use windows::{
-  core::PCWSTR,
+  core::{PCWSTR, PWSTR},
   Win32::{
     Foundation::POINT,
     System::Environment::ExpandEnvironmentStringsW,
@@ -45,6 +45,131 @@ use windows::{
     },
   },
 };
+
+/// Launches a `shell-exec` command with the desktop shell's (medium
+/// integrity) user token so shortcuts like Alt+Enter open a normal,
+/// non-elevated console instead of inheriting Mado's Administrator token.
+#[cfg(target_os = "windows")]
+fn try_launch_deelevated(
+  program: &str,
+  args: &str,
+  directory: &Path,
+  hide_window: bool,
+) -> crate::Result<()> {
+  use windows::Win32::{
+    Foundation::{CloseHandle, HANDLE},
+    Security::{
+      DuplicateTokenEx, SecurityImpersonation, TokenPrimary,
+      TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_QUERY,
+    },
+    System::Threading::{
+      CreateProcessWithTokenW, OpenProcess, OpenProcessToken,
+      CREATE_NO_WINDOW, LOGON_WITH_PROFILE, PROCESS_CREATION_FLAGS,
+      PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
+      STARTUPINFOW,
+    },
+    UI::WindowsAndMessaging::{
+      GetShellWindow, GetWindowThreadProcessId,
+    },
+  };
+
+  let shell_window = unsafe { GetShellWindow() };
+  if shell_window.0 == 0 {
+    return Err(crate::Error::Platform(
+      "desktop shell window unavailable".into(),
+    ));
+  }
+
+  let mut shell_pid = 0u32;
+  let _ = unsafe {
+    GetWindowThreadProcessId(shell_window, Some(&raw mut shell_pid))
+  };
+  if shell_pid == 0 {
+    return Err(crate::Error::Platform(
+      "desktop shell process unavailable".into(),
+    ));
+  }
+
+  let process = unsafe {
+    OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, shell_pid)
+  }
+  .map_err(crate::Error::from)?;
+
+  let mut token = HANDLE::default();
+  let open_result = unsafe {
+    OpenProcessToken(
+      process,
+      TOKEN_QUERY | TOKEN_DUPLICATE,
+      &mut token,
+    )
+  };
+  let _ = unsafe { CloseHandle(process) };
+  open_result.map_err(crate::Error::from)?;
+
+  let mut primary_token = HANDLE::default();
+  let dup_result = unsafe {
+    DuplicateTokenEx(
+      token,
+      TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY,
+      None,
+      SecurityImpersonation,
+      TokenPrimary,
+      &mut primary_token,
+    )
+  };
+  let _ = unsafe { CloseHandle(token) };
+  dup_result.map_err(crate::Error::from)?;
+
+  let program_token = if program.contains(char::is_whitespace) {
+    format!("\"{program}\"")
+  } else {
+    program.to_owned()
+  };
+  let command_line = if args.trim().is_empty() {
+    program_token
+  } else {
+    format!("{program_token} {args}")
+  };
+  let mut command_line_wide =
+    command_line.encode_utf16().chain(Some(0)).collect::<Vec<_>>();
+  let directory_wide = directory
+    .to_string_lossy()
+    .encode_utf16()
+    .chain(Some(0))
+    .collect::<Vec<_>>();
+
+  let startup_info = STARTUPINFOW {
+    #[allow(clippy::cast_possible_truncation)]
+    cb: std::mem::size_of::<STARTUPINFOW>() as u32,
+    ..Default::default()
+  };
+  let mut process_info = PROCESS_INFORMATION::default();
+  let flags = if hide_window {
+    CREATE_NO_WINDOW
+  } else {
+    PROCESS_CREATION_FLAGS(0)
+  };
+
+  let create_result = unsafe {
+    CreateProcessWithTokenW(
+      primary_token,
+      LOGON_WITH_PROFILE,
+      PCWSTR::null(),
+      PWSTR(command_line_wide.as_mut_ptr()),
+      flags,
+      None,
+      PCWSTR(directory_wide.as_ptr()),
+      std::ptr::from_ref(&startup_info),
+      &mut process_info,
+    )
+  };
+  let _ = unsafe { CloseHandle(primary_token) };
+  create_result.map_err(crate::Error::from)?;
+
+  let _ = unsafe { CloseHandle(process_info.hThread) };
+  let _ = unsafe { CloseHandle(process_info.hProcess) };
+  Ok(())
+}
 
 #[cfg(target_os = "macos")]
 use crate::platform_impl::Application;
@@ -279,6 +404,12 @@ impl DispatcherExtWindows for Dispatcher {
     directory: &Path,
     hide_window: bool,
   ) -> crate::Result<()> {
+    // Prefer a normal user-integrity process (Explorer token) so embedded
+    // `shell-exec` commands do not inherit Mado's elevated Administrator token.
+    if try_launch_deelevated(program, args, directory, hide_window).is_ok() {
+      return Ok(());
+    }
+
     let program_wide =
       program.encode_utf16().chain(Some(0)).collect::<Vec<_>>();
     let args_wide = args.encode_utf16().chain(Some(0)).collect::<Vec<_>>();
