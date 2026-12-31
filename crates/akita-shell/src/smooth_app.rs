@@ -115,8 +115,15 @@ const HK_LAUNCHER: i32 = 204;
 const HK_ASK_AI: i32 = 205;
 
 fn combined_smooth_html() -> String {
-    SMOOTH_HTML
-        .replace(
+    let mut html = SMOOTH_HTML.to_owned();
+    for (path, png) in [
+        ("../antigravity-logo.png", include_bytes!("../assets/antigravity-logo.png").as_slice()),
+        ("../opencode-go-logo.png", include_bytes!("../assets/opencode-go-logo.png").as_slice()),
+        ("../codex-logo.png", include_bytes!("../assets/codex-logo.png").as_slice()),
+    ] {
+        html = html.replace(path, &format!("data:image/png;base64,{}", base64_encode(png)));
+    }
+    html.replace(
             "<link rel=\"stylesheet\" href=\"style.css\">",
             &format!("<style>{SMOOTH_CSS}</style>"),
         )
