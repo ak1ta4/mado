@@ -1,12 +1,12 @@
 <p align="center">
-  <img src="assets/mado-logo.svg" width="144" height="144" alt="Mado (窓) — Shōji Window Logo" />
+  <img src="assets/mado-logo.svg" width="144" height="144" alt="Mado (窓) — Logo de ventana shōji" />
 </p>
 
 <h1 align="center">Mado (窓)</h1>
 
 <p align="center">
-  <strong>Native Rust Desktop Shell for Windows 11</strong><br />
-  OLED Top Notch · Embedded GlazeWM Tiling WM · Native SoundSwitch · UIPI System Tray · Instant Launcher · Local AI Control
+  <strong>Shell de escritorio nativo en Rust para Windows 11</strong><br />
+  Notch superior OLED · GlazeWM embebido · SoundSwitch nativo · Bandeja del sistema UIPI · Lanzador instantáneo · Control de IA local
 </p>
 
 <p align="center">
@@ -17,41 +17,41 @@
 </p>
 
 <p align="center">
-  <img src="assets/mado-demo.gif" alt="Mado (窓) — Interactive OLED Top Bar & Notch Demo" width="100%" />
+  <img src="assets/mado-demo.gif" alt="Mado (窓) — Demostración interactiva de la barra superior y notch OLED" width="100%" />
 </p>
 
 ---
 
-**Mado** (*窓*, Japanese for *window*, inspired by traditional *shōji* sliding paper panels) replaces a stack of separate Windows desktop utilities with a single, lightweight native Rust GUI binary (`mado.exe`) — zero background console window, crisp Per-Monitor V2 HiDPI rendering, and instant response.
+**Mado** (*窓*, en japonés *ventana*, inspirado en los paneles deslizantes de papel *shōji* tradicionales) sustituye un conjunto de utilidades de escritorio independientes de Windows por un único binario GUI nativo en Rust, ligero (`mado.exe`): sin ventana de consola en segundo plano, con renderizado nítido Per-Monitor V2 HiDPI y respuesta instantánea.
 
-## Features
+## Características
 
-- **OLED Top Notch & AppBar (`WebView2` / `wry`)** — Gruvbox Material OLED bar with native `SHAppBarMessage` work-area reservation, OS-level `SetWindowRgn` click-through, GPU-composited open/close animation, and a direct top-left **Power menu** (`⏻`).
-- **Embedded Official GlazeWM** — Runs the official GlazeWM Rust tiling engine directly in-process on a dedicated thread, reading your `%USERPROFILE%\.glzr\glazewm\config.yaml` with automatic `Ignore` rules for `mado` and `BlueStacks 5`.
-- **Native SoundSwitch & Per-App Mixer (`CoreAudio` COM)** — `IPolicyConfig` output switching with device allowlist, clean OLED OSD toast (`Playback Device`), and `IAudioSessionManager2` per-app volume mixer with real app icons.
-- **Full System Tray Capture (`Shell_TrayWnd` Proxy + UIPI)** — Captures all tray icons (elevated and standard apps alike via `ChangeWindowMessageFilterEx`), supports pinning icons to the top bar (`barTrayPins`), and provides Mado's own tray menu (**Open config**, **Reload config**, **Restart**, **Exit** without interrupting running local AI servers).
-- **Instant Launcher (`Ctrl+Q`)** — Fuzzy search over Start Menu apps (clean `.exe` icons resolved via `IShellLinkW` with zero shortcut arrow overlay), Steam library games (with real Steam icons), real user files, and persistent **Most Used** history.
-- **Real-Time Performance & Media** — 1-second in-place smooth telemetry (CPU/cores, GPU/VRAM, RAM, disks, network, top processes via `home-dashboard`) and Windows GSMTC media controls with automatic Win32 fallback for **Spotify**, **YouTube**, **Twitch**, and media players.
-- **Local AI & Quota Telemetry (`Alt+Q`)** — Passive start/stop & live Prometheus/VRAM telemetry for **Tintero** and **llama-server** (never wakes sleeping models), plus Antigravity (`agy`) 5h/7d quotas, OpenCode Go 5h/7d/30d quotas, and Codex / ChatGPT plan 5h/7d quotas (read locally from `%USERPROFILE%\.codex\auth.json` after `codex login`; tokens are never logged or stored in config), Razer Synapse mouse battery, and Bluetooth keyboard battery.
-- **Wallpaper Rotation (`Ctrl+Alt+W`)** — One-key desktop wallpaper rotation over any folder (configurable in `config.toml` or via the native folder picker inside Mado).
+- **Notch superior OLED y AppBar (`WebView2` / `wry`)** — Barra Gruvbox Material OLED con reserva nativa del área de trabajo (`SHAppBarMessage`), *click-through* a nivel de sistema operativo mediante `SetWindowRgn`, animación de apertura/cierre compuesta por GPU y un **menú de energía** directo en la esquina superior izquierda (`⏻`).
+- **GlazeWM oficial embebido** — Ejecuta el motor oficial de mosaico (*tiling*) en Rust de GlazeWM directamente en proceso sobre un hilo dedicado, leyendo tu `%USERPROFILE%\.glzr\glazewm\config.yaml` con reglas `Ignore` automáticas para `mado` y `BlueStacks 5`.
+- **SoundSwitch nativo y mezclador por aplicación (`CoreAudio` COM)** — Cambio de salida de audio con `IPolicyConfig` y lista de dispositivos permitidos, notificación OSD OLED limpia (`Playback Device`) y mezclador de volumen por aplicación mediante `IAudioSessionManager2` con iconos reales.
+- **Captura completa de la bandeja del sistema (`Shell_TrayWnd` Proxy + UIPI)** — Captura todos los iconos de bandeja (tanto de aplicaciones elevadas como estándar mediante `ChangeWindowMessageFilterEx`), permite fijar iconos en la barra superior (`barTrayPins`) y ofrece el menú propio de Mado (**Abrir configuración**, **Recargar configuración**, **Reiniciar**, **Salir** sin interrumpir los servidores de IA local en ejecución).
+- **Lanzador instantáneo (`Ctrl+Q`)** — Búsqueda difusa sobre aplicaciones del menú Inicio (iconos `.exe` limpios resueltos vía `IShellLinkW` sin la flecha superpuesta de acceso directo), juegos de la biblioteca de Steam (con iconos reales de Steam), archivos reales del usuario e historial persistente de **Más usados**.
+- **Rendimiento y multimedia en tiempo real** — Telemetría fluida en tiempo real cada 1 segundo (CPU/núcleos, GPU/VRAM, RAM, discos, red y procesos principales vía `home-dashboard`) y controles multimedia GSMTC de Windows con fallback automático Win32 para **Spotify**, **YouTube**, **Twitch** y reproductores multimedia.
+- **Telemetría de IA local y cuotas (`Alt+Q`)** — Arranque/parada pasivos y telemetría en vivo de Prometheus/VRAM para **Tintero** y **llama-server** (nunca despierta modelos en reposo), además de cuotas 5h/7d de Antigravity (`agy`), cuotas 5h/7d/30d de OpenCode Go y cuotas 5h/7d de Codex / plan ChatGPT (leídas localmente desde `%USERPROFILE%\.codex\auth.json` tras `codex login`; los tokens nunca se registran ni se guardan en la configuración), batería del ratón Razer Synapse y batería del teclado Bluetooth.
+- **Rotación de fondos de pantalla (`Ctrl+Alt+W`)** — Rotación del fondo de escritorio con una sola tecla sobre cualquier carpeta (configurable en `config.toml` o mediante el selector nativo de carpetas dentro de Mado).
 
 ---
 
-## Configurable Hotkeys & Settings
+## Atajos configurables y ajustes
 
-Configuration lives in **`%APPDATA%\mado\config.toml`** (created automatically on first launch; open or hot-reload it anytime from the **Mado** tray icon). See [config.example.toml](config.example.toml) for a full template.
+La configuración reside en **`%APPDATA%\mado\config.toml`** (se crea automáticamente en el primer arranque; puedes abrirla o recargarla en caliente en cualquier momento desde el icono de **Mado** en la bandeja). Consulta [config.example.toml](config.example.toml) para ver una plantilla completa.
 
-| Action | Key in `config.toml` | Default |
+| Acción | Clave en `config.toml` | Por defecto |
 | --- | --- | --- |
-| Instant Launcher (apps, Steam, files) | `hotkeys.launcher` | `Ctrl+Q` |
-| Local AI Panel | `hotkeys.ask_ai` | `Alt+Q` |
-| Cycle Audio Output (SoundSwitch) | `hotkeys.soundswitch` | `Ctrl+Alt+Z` |
-| Next Wallpaper | `hotkeys.next_wallpaper` | `Ctrl+Alt+W` |
-| Cycle Theme | `hotkeys.theme_cycle` | `Ctrl+Alt+T` |
+| Lanzador instantáneo (apps, Steam, archivos) | `hotkeys.launcher` | `Ctrl+Q` |
+| Panel de IA local | `hotkeys.ask_ai` | `Alt+Q` |
+| Cambiar salida de audio (SoundSwitch) | `hotkeys.soundswitch` | `Ctrl+Alt+Z` |
+| Siguiente fondo de pantalla | `hotkeys.next_wallpaper` | `Ctrl+Alt+W` |
+| Cambiar tema | `hotkeys.theme_cycle` | `Ctrl+Alt+T` |
 
-### Wallpaper Folder
+### Carpeta de fondos
 
-Pick a folder directly from **`Mado` (top-left) → `Carpeta de fondos`**, or edit `[wallpaper]` in `%APPDATA%\mado\config.toml`:
+Elige una carpeta directamente desde **`Mado` (arriba a la izquierda) → `Carpeta de fondos`**, o edita `[wallpaper]` en `%APPDATA%\mado\config.toml`:
 
 ```toml
 [wallpaper]
@@ -61,41 +61,41 @@ recursive = true
 
 ---
 
-## Workspace Architecture
+## Arquitectura del workspace
 
 ```text
 mado/
 ├── assets/
-│   ├── mado-logo.svg          # Vector Shōji paper window logo
-│   └── mado-logo.png          # 512×512 PNG logo
+│   ├── mado-logo.svg          # Logo vectorial de ventana shōji en papel
+│   └── mado-logo.png          # Logo PNG 512×512
 ├── crates/
-│   ├── akita-core/            # TOML config (%APPDATA%\mado\config.toml), themes & state
-│   ├── akita-audio/           # CoreAudio COM: IPolicyConfig (SoundSwitch) & session mixer
-│   ├── akita-ai-core/         # Quota & local AI metrics parsers
-│   ├── akita-ai-runtime/      # Quota collector & passive TCP port monitor
-│   ├── akita-search/          # Start Menu, Steam library, fuzzy search & calculator
-│   ├── akita-win32/           # AppBar, global hotkeys, GSMTC media, tray icon & Win32 helpers
-│   ├── akita-wm-layout/       # GlazeWM YAML config & rules parser
-│   └── akita-shell/           # Main GUI binary (`mado.exe`): WebView2, tray capture, Tintero/llama, wallpapers
-├── vendor/glazewm/            # Embedded official GlazeWM tiling window manager
-└── config.example.toml        # Documented configuration template
+│   ├── akita-core/            # Configuración TOML (%APPDATA%\mado\config.toml), temas y estado
+│   ├── akita-audio/           # CoreAudio COM: IPolicyConfig (SoundSwitch) y mezclador de sesiones
+│   ├── akita-ai-core/         # Parsers de cuotas y métricas de IA local
+│   ├── akita-ai-runtime/      # Recolector de cuotas y monitor pasivo de puertos TCP
+│   ├── akita-search/          # Menú Inicio, biblioteca de Steam, búsqueda difusa y calculadora
+│   ├── akita-win32/           # AppBar, atajos globales, multimedia GSMTC, icono de bandeja y utilidades Win32
+│   ├── akita-wm-layout/       # Parser de configuración y reglas YAML de GlazeWM
+│   └── akita-shell/           # Binario GUI principal (`mado.exe`): WebView2, captura de bandeja, Tintero/llama, fondos
+├── vendor/glazewm/            # Gestor de ventanas en mosaico oficial GlazeWM embebido
+└── config.example.toml        # Plantilla de configuración documentada
 ```
 
 ---
 
-## Build & Run
+## Compilación y ejecución
 
-**Requirements:** Windows 11, Rust toolchain (MSVC), and Microsoft Edge WebView2 Runtime (preinstalled on Windows 11).
+**Requisitos:** Windows 11, toolchain de Rust (MSVC) y Microsoft Edge WebView2 Runtime (preinstalado en Windows 11).
 
 ```powershell
-# Build release binary (target\release\mado.exe)
+# Compilar binario release (target\release\mado.exe)
 cargo build --release -p akita-shell
 
-# Launch (elevated recommended so embedded GlazeWM can tile admin apps like Task Manager)
+# Iniciar (se recomienda como administrador para que GlazeWM embebido pueda gestionar apps elevadas como el Administrador de tareas)
 Start-Process ".\target\release\mado.exe" -Verb RunAs
 ```
 
-### Tests & Linting
+### Pruebas y linting
 
 ```powershell
 cargo test -p akita-core -p akita-search -p akita-win32 -p akita-shell
@@ -104,6 +104,6 @@ cargo clippy --no-deps -p akita-shell --all-targets -- -D warnings
 
 ---
 
-## License
+## Licencia
 
 MIT
